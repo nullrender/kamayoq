@@ -144,4 +144,10 @@ class ImageModeDetectionTest {
         assertEquals(Detection(strip, DetectionStep.TALL_IMAGES), detect(withUnknown))
         assertEquals(Detection(strip, DetectionStep.NOTHING_DECIDED), detect(List(5) { null }))
     }
+
+    // Gemini's review of slice 6, finding 14: "Comics", the plural some metadata uses, did not count.
+    @Test
+    fun `dado Páginas com Comics no plural e Japanese, então as palavras se anulam e a direção fica para a direita`() {
+        assertEquals(leftToRight, detect(scanned, "Japanese", "Comics").mode)
+    }
 }
