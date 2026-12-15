@@ -6,6 +6,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -21,6 +22,7 @@ import androidx.test.core.app.ApplicationProvider
 import app.kamayoq.core.progress.ChapterProgress
 import app.kamayoq.core.reader.ImageMode
 import java.io.ByteArrayInputStream
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -146,5 +148,17 @@ class ImageReaderBarsTest {
         val previous = compose.onNodeWithContentDescription(app.getString(R.string.reader_previous_chapter)).fetchSemanticsNode().boundsInRoot
         val next = compose.onNodeWithContentDescription(app.getString(R.string.reader_next_chapter)).fetchSemanticsNode().boundsInRoot
         assertTrue("Previous at ${previous.left}, next at ${next.left}", next.left < previous.left)
+    }
+
+    // Gustavo's decision of 15/12/2026, from Gemini's review of slice 6: a plain slider. A tick for
+    // each image crowded the bar even at the 31 to 65 images of his own chapters.
+    @Test
+    fun `dado o deslizante de imagens, então ele é liso, sem uma marca por imagem`() {
+        show(ImageMode.PAGES_LEFT_TO_RIGHT)
+        showControls()
+
+        val range = compose.onNodeWithContentDescription(app.getString(R.string.reader_page_slider))
+            .fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo]
+        assertEquals(0, range.steps)
     }
 }
