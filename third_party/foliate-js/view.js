@@ -228,6 +228,8 @@ export class View extends HTMLElement {
     #pageProgress
     #cfiProgress
     #searchResults = new Map()
+    #overlayerListeners = new WeakMap()
+    #hoveredDoc = null
     #cursorAutohider = new CursorAutohider(this, () =>
         this.hasAttribute('autohide-cursor'))
     isFixedLayout = false
@@ -235,10 +237,16 @@ export class View extends HTMLElement {
     history = new History()
     constructor() {
         super()
-        this.history.addEventListener('popstate', ({ detail }) => {
-            const resolved = this.resolveNavigation(detail.state)
-            this.renderer.goTo(resolved)
-        })
+        this.history.addEventListener('popstate', ({ detail }) =>
+            this.goToHistoryState(detail.state))
+    }
+    // Back and Forward land here: go to a history entry without pushing one.
+    // It resolves once the renderer has gone there, so a wrapper can tell when
+    // the jump ends.
+    async goToHistoryState(state) {
+        // a book can resolve a target asynchronously (KF8's resolveHref)
+        const resolved = await this.resolveNavigation(state)
+        await this.renderer.goTo({ ...resolved, focus: true })
     }
     async open(book) {
         if (typeof book === 'string'
@@ -272,6 +280,10 @@ export class View extends HTMLElement {
         this.renderer.setAttribute('exportparts', 'head,foot,filter,container')
         this.renderer.addEventListener('load', e => this.#onLoad(e.detail))
         this.renderer.addEventListener('relocate', e => this.#onRelocate(e.detail))
+        // A page painted for a capture, then null once the reading position is back
+        this.renderer.addEventListener('preview', ({ detail }) => this.#emit('preview',
+            detail && { ...this.#locate(detail), cfi: this.getCFI(detail.index, detail.range),
+                range: detail.range, page: detail.page, pages: detail.pages, atEnd: detail.atEnd }))
         this.renderer.addEventListener('create-overlayer', e =>
             e.detail.attach(this.#createOverlayer(e.detail)))
         this.renderer.open(book)
@@ -338,12 +350,21 @@ export class View extends HTMLElement {
     #emit(name, detail, cancelable) {
         return this.dispatchEvent(new CustomEvent(name, { detail, cancelable }))
     }
-    #onRelocate({ reason, range, index, fraction, size }) {
+    #locate({ range, index, fraction, size }) {
         const progress = this.#sectionProgress?.getProgress(index, fraction, size) ?? {}
         const tocItem = this.#tocProgress?.getProgress(index, range)
         const pageItem = this.#pageProgress?.getProgress(index, range)
+        return { ...progress, tocItem, pageItem }
+    }
+    #onRelocate(detail) {
+        const { reason, range, index } = detail
+        const location = this.#locate(detail)
         const cfi = this.getCFI(index, range)
-        this.lastLocation = { ...progress, tocItem, pageItem, cfi, range }
+        this.lastLocation = { ...location, cfi, range }
+        // A page that is gone gets no mouse events to end the hover with
+        if (this.#hoveredDoc
+        && !this.renderer.getContents().some(({ doc }) => doc === this.#hoveredDoc))
+            this.#hoverAnnotation(null)
         if (reason === 'snap' || reason === 'page' || reason === 'scroll')
             this.history.replaceState(cfi)
         this.#emit('relocate', this.lastLocation)
@@ -382,7 +403,7 @@ export class View extends HTMLElement {
                     }
                 }
                 Promise.resolve(this.#emit('link', { a, href: internalHref }, true))
-                    .then(x => x ? this.goTo(internalHref) : null)
+                    .then(x => x ? this.goTo(internalHref, { focus: true }) : null)
                     .catch(e => console.error(e))
             }
         })
@@ -456,14 +477,32 @@ export class View extends HTMLElement {
             }) ?? candidates[0]
         return candidates[0]
     }
+    // Whether the mouse is over an annotation; `hover-annotation` tells when
+    // it changes
+    get annotationHovered() {
+        return !!this.#hoveredDoc
+    }
+    #hoverAnnotation(doc) {
+        if (doc === this.#hoveredDoc) return
+        this.#hoveredDoc?.body?.style.removeProperty('cursor')
+        if (doc) doc.body.style.cursor = 'pointer'
+        this.#hoveredDoc = doc
+        this.#emit('hover-annotation')
+    }
     #createOverlayer({ doc, index }) {
         const overlayer = new Overlayer(doc)
+        // A refreshed page gets a new overlayer: drop the old one's listeners,
+        // or a highlight deleted since still answers clicks.
+        this.#overlayerListeners.get(doc)?.abort()
+        const listeners = new AbortController()
+        this.#overlayerListeners.set(doc, listeners)
+        const { signal } = listeners
         doc.addEventListener('click', e => {
             const [value, range, rect] = overlayer.hitTest(e)
             if (value && !value.startsWith(SEARCH_PREFIX)) {
                 this.#emit('show-annotation', { value, index, range, rect })
             }
-        }, false)
+        }, { signal })
 
         let lastHitTestTime = 0
         const THROTTLE_MS = 200
@@ -472,15 +511,15 @@ export class View extends HTMLElement {
         doc.addEventListener('mousemove', (e) => {
             if (isAndroid) return
             const now = performance.now()
-            if (now - lastHitTestTime < THROTTLE_MS) return
+            // While over an annotation, test every move: the one that leaves
+            // it can be the last before the mouse rests or leaves the page
+            if (!this.#hoveredDoc && now - lastHitTestTime < THROTTLE_MS) return
             lastHitTestTime = now
             const [value] = overlayer.hitTest(e)
-            if (value && !value.startsWith(SEARCH_PREFIX)) {
-                doc.body.style.cursor = 'pointer'
-            } else {
-                doc.body.style.cursor = ''
-            }
-        })
+            this.#hoverAnnotation(value && !value.startsWith(SEARCH_PREFIX) ? doc : null)
+        }, { signal })
+        doc.documentElement.addEventListener('mouseleave', () =>
+            this.#hoverAnnotation(null), { signal })
 
         const list = this.#searchResults.get(index)
         if (list) for (const item of list) this.addAnnotation(item)
@@ -527,10 +566,14 @@ export class View extends HTMLElement {
             console.error(`Could not resolve target ${target}`)
         }
     }
-    async goTo(target) {
-        const resolved = this.resolveNavigation(target)
+    // `focus` moves focus to the destination: pass it for a navigation the
+    // user asked for (a TOC entry, a link), never for one that runs on its own
+    // (restoring the reading position, sync, read aloud).
+    async goTo(target, { focus = false } = {}) {
         try {
-            await this.renderer.goTo(resolved)
+            // a book can resolve a target asynchronously (KF8's resolveHref)
+            const resolved = await this.resolveNavigation(target)
+            await this.renderer.goTo(focus ? { ...resolved, focus } : resolved)
             this.history.pushState(target)
             return resolved
         } catch(e) {
@@ -659,13 +702,13 @@ export class View extends HTMLElement {
         this.#searchResults.set(index, list)
         // Add one annotation per unique CFI (a nearby-words match carries several
         // via `cfis`); dedupe so overlapping CFIs don't collide in #searchResults.
-        const addHighlights = (cfis, sink, sinkSeen) => {
+        const addHighlights = (cfis, sink, sinkSeen, draw = true) => {
             for (const cfi of cfis) {
                 if (sinkSeen.has(cfi)) continue
                 sinkSeen.add(cfi)
                 const item = { value: SEARCH_PREFIX + cfi }
                 sink.push(item)
-                this.addAnnotation(item)
+                if (draw) this.addAnnotation(item)
             }
         }
 
@@ -673,8 +716,14 @@ export class View extends HTMLElement {
             if (result.subitems){
                 const sectionList = []
                 const sectionSeen = new Set()
+                // Drawing a highlight resolves its CFI against the package
+                // document, which takes milliseconds in a book with thousands
+                // of sections. A section that isn't rendered draws its own
+                // from #searchResults when its overlay is created.
+                const rendered = this.renderer.getContents()
+                    .some(x => x.index === result.index && x.overlayer)
                 for (const item of result.subitems)
-                    addHighlights(item.cfis ?? [item.cfi], sectionList, sectionSeen)
+                    addHighlights(item.cfis ?? [item.cfi], sectionList, sectionSeen, rendered)
                 this.#searchResults.set(result.index, sectionList)
                 yield {
                     index: result.index,

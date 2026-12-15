@@ -19,21 +19,34 @@ const pageOf = (root, { left, top, right, bottom }) => {
 // of a line into one strip: a rect joins the line when it overlaps it across
 // the line and sits close along it. A comma or a note number joins however
 // small it is; a rect over twice the line's size, like a tall inline image,
-// starts its own, and so does the far cell of a table row.
+// starts its own, and so does the far cell of a table row. A rect never joins
+// across a float's edge: a drop cap spans the lines it floats beside, so
+// joining it with the first line painted over the next (readest/readest#8178).
+// Nor does a rect join when it is the same size as the rect before it but not
+// level with it. Boxes in one font are all one size, and with line spacing
+// tighter than the font's box, consecutive lines overlap (by over half the
+// box for Noto Sans Arabic at line spacing 1.2), so a selection whose end on
+// the second line sat near its start on the first painted both lines in full
+// (readest/readest#8117).
 const mergeLineRects = (rects, vertical) => {
     const [start, end, crossStart, crossEnd] = vertical
         ? ['top', 'bottom', 'left', 'right'] : ['left', 'right', 'top', 'bottom']
     const size = r => Math.max(r[crossEnd] - r[crossStart], 1)
     const merged = []
+    let prev
     for (const rect of rects) {
         const line = merged[merged.length - 1]
         let sameLine = false
         if (line && line.page?.left === rect.page?.left && line.page?.top === rect.page?.top) {
             const big = Math.max(size(line), size(rect))
             const gap = Math.max(line[start], rect[start]) - Math.min(line[end], rect[end])
-            sameLine = size(rect) < 2 * size(line) && gap > -big && gap < 2 * big
+            const twin = Math.abs(size(rect) - size(prev)) < 0.01
+            sameLine = line.float === rect.float
+                && size(rect) < 2 * size(line) && gap > -big && gap < 2 * big
                 && Math.min(line[crossEnd], rect[crossEnd]) > Math.max(line[crossStart], rect[crossStart])
+                && !(twin && Math.abs(rect[crossStart] - prev[crossStart]) > size(rect) / 4)
         }
+        prev = rect
         if (!sameLine) {
             merged.push({ ...rect })
             continue
@@ -46,6 +59,26 @@ const mergeLineRects = (rects, vertical) => {
         line.height = line.bottom - line.top
     }
     return merged
+}
+
+// What a text node's rects float with, for mergeLineRects: `floated`, an
+// element the node sits in that floats, which takes all of them; or `letter`,
+// a block whose floated ::first-letter a range starting at `offset` begins
+// with, which takes only the first rect, the letter's box.
+const LETTER = /[^\s\p{P}]/u
+const floatOf = (node, offset) => {
+    let el = node.parentElement
+    for (; el; el = el.parentElement) {
+        const { cssFloat, display } = getComputedStyle(el)
+        if (cssFloat !== 'none') return { floated: el }
+        if (display !== 'inline') break
+    }
+    if (!el || LETTER.test(node.data.slice(0, offset))) return {}
+    const walker = node.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    walker.currentNode = node
+    for (let prev = walker.previousNode(); prev; prev = walker.previousNode())
+        if (LETTER.test(prev.data)) return {}
+    return getComputedStyle(el, '::first-letter').cssFloat === 'none' ? {} : { letter: el }
 }
 
 export class Overlayer {
@@ -175,6 +208,13 @@ export class Overlayer {
                 if (subRange.compareBoundaryPoints(Range.END_TO_END, range) > 0) {
                     subRange.setEnd(range.endContainer, range.endOffset)
                 }
+                // A range can start at the very end of a text node or end at
+                // the very start of one, as a selection that starts at an
+                // inline element does in Chromium. That piece holds no text,
+                // yet its zero-width rect sat at the previous text's end, so a
+                // note bubble, drawn at the first rect, landed on the previous
+                // note's bubble (readest/readest#7800).
+                if (subRange.collapsed) continue
             } else subRange.selectNode(node)
             splitRanges.push(subRange)
         }
@@ -185,15 +225,39 @@ export class Overlayer {
         const root = this.#doc.documentElement.getBoundingClientRect()
         const rects = []
         for (const subRange of this.#splitRange(range)) {
-            for (const rect of subRange.getClientRects()) {
+            // A PDF text layer (pdf.js) sets each run of text in a transparent
+            // span as tall as the PDF's glyphs, in whatever font the system
+            // gives its generic family. A text rect is as tall as that font's
+            // ascent plus descent: 1.1 em with Roboto or Liberation Sans, but
+            // 1.45 em with Noto Sans CJK, the fallback on a Chinese-locale
+            // Linux without them, so highlights ran into the lines above and
+            // below (readest/readest#7853). Keep each rect to its span's box.
+            // pdf.js sets `data-main-rotation` on every text layer it renders,
+            // so a book's own `textLayer` class is left alone.
+            const { startContainer } = subRange
+            const box = startContainer.nodeType === Node.TEXT_NODE
+                ? startContainer.parentElement
+                    ?.closest('.textLayer[data-main-rotation] span')?.getBoundingClientRect()
+                : null
+            const { floated, letter } = box || startContainer.nodeType !== Node.TEXT_NODE
+                ? {} : floatOf(startContainer, subRange.startOffset)
+            for (const [i, textRect] of Array.from(subRange.getClientRects()).entries()) {
+                const rect = box ? {
+                    left: Math.max(textRect.left, box.left),
+                    top: Math.max(textRect.top, box.top),
+                    right: Math.min(textRect.right, box.right),
+                    bottom: Math.min(textRect.bottom, box.bottom),
+                } : textRect
                 const scaled = {
                     left: rect.left * zoom,
                     top: rect.top * zoom,
                     right: rect.right * zoom,
                     bottom: rect.bottom * zoom,
-                    width: rect.width * zoom,
-                    height: rect.height * zoom,
+                    width: (rect.right - rect.left) * zoom,
+                    height: (rect.bottom - rect.top) * zoom,
                 }
+                const tag = floated ?? (i === 0 ? letter : undefined)
+                if (tag) scaled.float = tag
                 scaled.page = pageOf(root, scaled)
                 rects.push(scaled)
             }
@@ -289,6 +353,9 @@ export class Overlayer {
         }
         return g
     }
+    // A smooth wave with a crest every 9 stroke widths, `block` from crest to
+    // trough. Each half wave is a quadratic curve (`q`, then `t` mirrors it),
+    // starting and ending on the centre line, so the pieces of a line meet.
     static squiggly(rects, options = {}) {
         const { color = 'red', width: strokeWidth = 2, padding = 0, writingMode } = options
         const g = createSVGElement('g')
@@ -296,23 +363,48 @@ export class Overlayer {
         g.setAttribute('stroke', color)
         g.setAttribute('stroke-width', strokeWidth)
         const block = strokeWidth * 1.5
+        const half = strokeWidth * 4.5
         if (writingMode === 'vertical-rl' || writingMode === 'vertical-lr')
             for (const { right, top, height } of rects) {
                 const el = createSVGElement('path')
-                const n = Math.round(height / block / 1.5)
-                const inline = height / n
-                const ls = Array.from({ length: n },
-                    (_, i) => `l${i % 2 ? -block : block} ${inline}`).join('')
-                el.setAttribute('d', `M${right - strokeWidth / 2 + padding} ${top}${ls}`)
+                const n = Math.ceil(height / half)
+                const h = height / n
+                const qs = Array.from({ length: n },
+                    (_, i) => i ? `t0 ${h}` : `q${block} ${h / 2} 0 ${h}`).join('')
+                el.setAttribute('d', `M${right - strokeWidth / 2 + padding + block / 2} ${top}${qs}`)
                 g.append(el)
             }
         else for (const { left, bottom, width } of rects) {
             const el = createSVGElement('path')
-            const n = Math.round(width / block / 1.5)
-            const inline = width / n
-            const ls = Array.from({ length: n },
-                (_, i) => `l${inline} ${i % 2 ? block : -block}`).join('')
-            el.setAttribute('d', `M${left} ${bottom + strokeWidth / 2 + padding}${ls}`)
+            const n = Math.ceil(width / half)
+            const h = width / n
+            const qs = Array.from({ length: n },
+                (_, i) => i ? `t${h} 0` : `q${h / 2} ${-block} ${h} 0`).join('')
+            el.setAttribute('d', `M${left} ${bottom + strokeWidth / 2 + padding - block / 2}${qs}`)
+            g.append(el)
+        }
+        return g
+    }
+    // A dashed line along the same edge as `underline`. The stroke is set as a
+    // style, not an attribute, so `color` may be a CSS variable.
+    static dashedUnderline(rects, options = {}) {
+        const { color = 'red', width: strokeWidth = 1, padding = 0, writingMode,
+            opacity = 1, dash = [strokeWidth * 2, strokeWidth * 2] } = options
+        const g = createSVGElement('g')
+        g.style.stroke = color
+        g.setAttribute('stroke-opacity', opacity)
+        g.setAttribute('stroke-width', strokeWidth)
+        g.setAttribute('stroke-dasharray', dash.join(' '))
+        const vertical = writingMode === 'vertical-rl' || writingMode === 'vertical-lr'
+        for (const { left, right, top, bottom } of rects) {
+            const el = createSVGElement('line')
+            const [x1, y1, x2, y2] = vertical
+                ? [right + padding, top, right + padding, bottom]
+                : [left, bottom + padding, right, bottom + padding]
+            el.setAttribute('x1', x1)
+            el.setAttribute('y1', y1)
+            el.setAttribute('x2', x2)
+            el.setAttribute('y2', y2)
             g.append(el)
         }
         return g
