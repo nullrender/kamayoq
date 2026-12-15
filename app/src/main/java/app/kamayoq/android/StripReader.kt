@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import app.kamayoq.core.progress.StripContinuation
 import app.kamayoq.core.progress.StripReading
 import app.kamayoq.core.reader.ImageMode
 import app.kamayoq.core.reader.ImageModeSettings
@@ -96,13 +97,19 @@ fun ImageReader(
     rightToLeftHint: Boolean = false,
     onRightToLeftHintSeen: () -> Unit = {},
 ) {
-    val reading = remember(chapter) { StripReading.open(chapter.progress, chapter.pages.size, deviceId) }
+    // Kept with the screen's saved state: a screen made again (the phone turned) goes on with this
+    // opening, at its place and with what it counted, instead of a new opening from the saved progress.
+    var continued by rememberSaveable(chapter.chapterId) { mutableStateOf<IntArray?>(null) }
+    val reading = remember(chapter) {
+        val going = continued?.let { StripContinuation(it[0], endCounted = it[1] == 1, moved = it[2] == 1) }
+        StripReading.open(chapter.progress, chapter.pages.size, deviceId, going)
+    }
     if (reading == null) {
         ReaderMessage(stringResource(R.string.reader_no_pages), onBack)
         return
     }
     ImmersiveScreen()
-    var showControls by remember { mutableStateOf(false) }
+    var showControls by rememberSaveable { mutableStateOf(false) }
     val saving = remember(store) { ProgressSaving(store) }
     // The last save failed: said on screen until a later one works; the reading goes on.
     var saveFailed by remember { mutableStateOf(false) }
@@ -122,7 +129,9 @@ fun ImageReader(
     }
     val onShown: (Int) -> Unit = { page ->
         shownPage = page
-        reading.show(page, Instant.now())?.let { progress ->
+        val next = reading.show(page, Instant.now())
+        continued = reading.continuation.let { intArrayOf(it.page, if (it.endCounted) 1 else 0, if (it.moved) 1 else 0) }
+        next?.let { progress ->
             // Not waited for: a page reached while this save waits must be asked for too. The save
             // outlives the screen, so it logs and reports its own failure.
             turns.inLine(round) {
