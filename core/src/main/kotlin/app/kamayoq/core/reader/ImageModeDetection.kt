@@ -56,7 +56,7 @@ object ImageModeDetection {
     private val formatTags = setOf("long strip", "webtoon", "webtoons", "vertical")
     private val rightToLeftWords = setOf("manga", "japanese", "japones")
     private val leftToRightWords = setOf(
-        "manhwa", "manhua", "korean", "chinese", "english", "comic",
+        "manhwa", "manhua", "korean", "chinese", "english", "comic", "comics",
         "coreano", "chines", "ingles", "quadrinho", "quadrinhos",
     )
 
