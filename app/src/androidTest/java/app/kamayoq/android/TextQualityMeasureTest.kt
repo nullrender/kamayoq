@@ -152,12 +152,9 @@ class TextQualityMeasureTest {
         instrumentation.runOnMainSync { webView.applyLook(PageLook.command(shown(bigger))) }
         SystemClock.sleep(3_000)
 
-        val kept = evaluate(
-            "(() => { const range = document.querySelector('foliate-view').lastLocation.range; " +
-                "return String(range.comparePoint(anchor.startContainer, anchor.startOffset) === 0) })()",
-        )
-        Log.i("KamayoqMeasure", "Start of the page still on screen after a larger font: $kept")
-        assertEquals("\"true\"", kept)
+        val place = ReflowAnchorProbe.parseKeptPlace(evaluate(ReflowAnchorProbe.CHECK_KEPT_PLACE_SCRIPT))
+        Log.i("KamayoqMeasure", "Place kept after a larger font: ${place.summary}")
+        assertTrue("Larger font lost the place: ${place.summary}", place.kept)
     }
 
     // Gemini's review of slice 5, finding 9: in Scroll the fork does not anchor again when a new font
@@ -176,11 +173,8 @@ class TextQualityMeasureTest {
         instrumentation.runOnMainSync { webView.applyLook(PageLook.command(shown(bigger))) }
         SystemClock.sleep(4_000)
 
-        val kept = evaluate(
-            "(() => { const range = document.querySelector('foliate-view').lastLocation.range; " +
-                "return String(range.comparePoint(anchor.startContainer, anchor.startOffset) === 0) })()",
-        )
-        Log.i("KamayoqMeasure", "Scroll: start of the screen still on it after a larger font: $kept")
-        assertEquals("\"true\"", kept)
+        val place = ReflowAnchorProbe.parseKeptPlace(evaluate(ReflowAnchorProbe.CHECK_KEPT_PLACE_SCRIPT))
+        Log.i("KamayoqMeasure", "Scroll: place kept after a larger font: ${place.summary}")
+        assertTrue("Scroll: larger font lost the place: ${place.summary}", place.kept)
     }
 }

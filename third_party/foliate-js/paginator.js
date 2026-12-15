@@ -4635,26 +4635,59 @@ export class Paginator extends HTMLElement {
         return this.#scrollToAnchor(anchor, select ? 'selection' : 'navigation', smooth)
     }
     // Chooses the paginated spread page for a non-collapsed Range anchor when
-    // re-anchoring or restoring a saved reading range. Currently delegates to
-    // chooseReflowPage with no-op measurements so behavior stays unchanged
-    // until the footer guard is enabled.
+    // re-anchoring or restoring a saved reading range. Keeps the page where the
+    // passage starts so unread text is not skipped, advancing one page only
+    // when that start fell into the last four lines (capped at one quarter of
+    // the column height) of the last column in a horizontal spread while the
+    // passage midpoint moved to a later page.
     #resolveReflowPage(anchor, owner, fallbackRect) {
-        const localOffset = this.#getRectMapper(owner?.view)(fallbackRect).left
+        const view = owner?.view ?? this.#primaryView
+        const mapRect = this.#getRectMapper(view)
         const viewOffset = this.#getViewOffset(owner?.index ?? this.#primaryIndex)
-        const containerOffset = viewOffset + localOffset
+        const pageOf = rect => Math.floor((viewOffset + mapRect(rect).left) / this.size + 0.01)
+
+        const doc = view?.document
+        const layout = this.#lastLayout
+        if (!doc?.body || !doc.documentElement || !layout || this.#verticalText || !(this.size > 0))
+            return pageOf(fallbackRect)
+
+        // Find the first visible point in `anchor` directly rather than via
+        // uncollapse(), which expands 1-character text nodes to their parent block.
+        const startInfo = firstVisiblePointInRange(doc, anchor)
+        const startRect = startInfo?.rect ?? firstNonEmptyRect(anchor.getClientRects()) ?? fallbackRect
+        const containerOffset = viewOffset + mapRect(startRect).left
         const startPage = Math.floor(containerOffset / this.size + 0.01)
+
+        // Only the last column of a spread may advance: advancing from an earlier
+        // column would skip the remaining column(s) of the same spread.
         const columnCount = this.columnCount || 1
         const columnSize = this.size / columnCount
         const columnInSpread = Math.floor(containerOffset / columnSize + 0.01) - startPage * columnCount
-        const availableHeight = this.#lastLayout
-            ? this.#lastLayout.height - this.#marginTop - this.#marginBottom
-            : 0
+        if (columnInSpread < columnCount - 1) return startPage
+
+        const rootRect = doc.documentElement.getBoundingClientRect()
+        const availableHeight = layout.height - this.#marginTop - this.#marginBottom
+        const pageBottom = rootRect.top + layout.height - this.#marginBottom
+        const remainingHeight = pageBottom - startRect.top
+        const win = doc.defaultView
+        const block = nearestBlock(startInfo?.node ?? anchor.startContainer, doc.body, win)
+        const lineHeight = computedLineHeight(win, block)
+
+        // Short-circuit before walking the full range: most reflows keep the
+        // start above the footer guard and never need the midpoint.
+        if (!(availableHeight > 0) || !(lineHeight > 0)) return startPage
+        if (remainingHeight > Math.min(4 * lineHeight, availableHeight * 0.25)) return startPage
+
+        const midRect = midpointVisibleRect(doc, anchor)
+        if (!midRect) return startPage
+        const midPage = pageOf(midRect)
+
         return chooseReflowPage({
             startPage,
-            midPage: startPage,
-            remainingHeight: Infinity,
+            midPage,
+            remainingHeight,
             availableHeight,
-            lineHeight: 0,
+            lineHeight,
             columnCount,
             columnInSpread,
             verticalText: this.#verticalText,
@@ -5764,6 +5797,181 @@ export class Paginator extends HTMLElement {
         this.#transformTarget?.removeEventListener('data', this.#transformCSS)
         this.#transformTarget = null
     }
+}
+
+const ATOMIC_MEDIA_TAGS = new Set(['img', 'svg', 'canvas', 'video', 'hr'])
+const BLOCK_DISPLAYS = new Set([
+    'block', 'list-item', 'table-cell', 'flex', 'grid', 'flow-root',
+])
+
+const firstNonEmptyRect = rects => {
+    for (const r of rects)
+        if (r.width > 0 && r.height > 0) return r
+    return null
+}
+
+const lastNonEmptyRect = rects => {
+    for (let i = rects.length - 1; i >= 0; i--) {
+        const r = rects[i]
+        if (r.width > 0 && r.height > 0) return r
+    }
+    return null
+}
+
+// Excludes non-rendered and synthetic subtrees (scripts, styles, hidden
+// footnotes, CFI-inert markers and placeholders from other section chunks)
+// when measuring visible content inside a reflow anchor.
+const isSkippedReflowElement = (node, win) => {
+    if (node.nodeType !== 1) return false
+    const name = node.localName?.toLowerCase()
+    if (name === 'script' || name === 'style') return true
+    if (node.hidden) return true
+    if (node.hasAttribute?.('cfi-inert') || node.hasAttribute?.(CHUNK_ATTRIBUTE)) return true
+    return win?.getComputedStyle(node).display === 'none'
+}
+
+// Measures a single character (keeping UTF-16 surrogate pairs intact) inside a
+// text node so 1-character nodes such as `<sup>1</sup>` never expand to their
+// parent block as uncollapse() does.
+const charRectAt = (doc, node, offset, start, end) => {
+    let i = offset
+    const code = node.nodeValue.charCodeAt(i)
+    if (code >= 0xDC00 && code <= 0xDFFF && i > start) i--
+    const lead = node.nodeValue.charCodeAt(i)
+    const step = lead >= 0xD800 && lead <= 0xDBFF && i + 1 < end ? 2 : 1
+    return firstNonEmptyRect(makeRange(doc, node, i, i + step).getClientRects())
+}
+
+// Finds the first visible text character or atomic media box inside `range`.
+// Measuring directly avoids both the uncollapse() parent-expansion bug on
+// short text nodes and skipping a leading image before caption text.
+const firstVisiblePointInRange = (doc, range) => {
+    const root = range.commonAncestorContainer
+    if (!root) return null
+    const win = doc.defaultView
+    if (root.nodeType === 3 || root.nodeType === 4) {
+        const start = range.startOffset
+        const end = range.endOffset
+        if (end <= start) return null
+        const nonWs = root.nodeValue.slice(start, end).search(/\S/)
+        if (nonWs < 0) return null
+        const rect = charRectAt(doc, root, start + nonWs, start, end)
+            ?? firstNonEmptyRect(makeRange(doc, root, start, end).getClientRects())
+        return rect ? { node: root, rect } : null
+    }
+    if (isSkippedReflowElement(root, win)) return null
+    const walker = doc.createTreeWalker(root, SHOW_ELEMENT | SHOW_TEXT | SHOW_CDATA_SECTION, {
+        acceptNode: node => {
+            if (node.nodeType === 1) {
+                if (isSkippedReflowElement(node, win)) return FILTER_REJECT
+                if (!range.intersectsNode(node)) return FILTER_REJECT
+                if (ATOMIC_MEDIA_TAGS.has(node.localName?.toLowerCase())) return FILTER_ACCEPT
+                return FILTER_SKIP
+            }
+            return range.intersectsNode(node) ? FILTER_ACCEPT : FILTER_SKIP
+        },
+    })
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (node.nodeType === 1) {
+            const rect = firstNonEmptyRect(node.getClientRects())
+            if (rect) return { node, rect }
+            continue
+        }
+        const start = node === range.startContainer ? range.startOffset : 0
+        const end = node === range.endContainer ? range.endOffset : node.length
+        if (end <= start) continue
+        const nonWs = node.nodeValue.slice(start, end).search(/\S/)
+        if (nonWs < 0) continue
+        const rect = charRectAt(doc, node, start + nonWs, start, end)
+            ?? firstNonEmptyRect(makeRange(doc, node, start, end).getClientRects())
+        if (rect) return { node, rect }
+    }
+    return null
+}
+
+// Climbs to the nearest block ancestor so an inline element with an atypical
+// line-height (such as a footnote `<sup>` with `line-height: 0`) does not
+// distort the four-line footer threshold.
+const nearestBlock = (node, body, win) => {
+    let el = node?.nodeType === 1 ? node : node?.parentElement
+    while (el && el !== body) {
+        const display = win?.getComputedStyle(el).display
+        if (BLOCK_DISPLAYS.has(display)) return el
+        el = el.parentElement
+    }
+    return body
+}
+
+const computedLineHeight = (win, block) => {
+    if (!win || !block) return 0
+    const style = win.getComputedStyle(block)
+    const lh = parseFloat(style.lineHeight)
+    if (Number.isFinite(lh) && lh > 0) return lh
+    // `line-height: normal` parses as NaN; approximate from the block's font size.
+    const fs = parseFloat(style.fontSize)
+    return Number.isFinite(fs) && fs > 0 ? fs * 1.4 : 0
+}
+
+// Finds the rendered rect at the midpoint of visible text inside `range`,
+// ignoring hidden or synthetic subtrees so hidden footnotes cannot skew it.
+const midpointVisibleRect = (doc, range) => {
+    const root = range.commonAncestorContainer
+    if (!root) return lastNonEmptyRect(range.getClientRects())
+    const win = doc.defaultView
+    const nodes = []
+    if (root.nodeType === 3 || root.nodeType === 4) {
+        nodes.push(root)
+    } else if (!isSkippedReflowElement(root, win)) {
+        const walker = doc.createTreeWalker(root, SHOW_ELEMENT | SHOW_TEXT | SHOW_CDATA_SECTION, {
+            acceptNode: node => {
+                if (node.nodeType === 1) {
+                    if (isSkippedReflowElement(node, win)) return FILTER_REJECT
+                    if (!range.intersectsNode(node)) return FILTER_REJECT
+                    return FILTER_SKIP
+                }
+                return range.intersectsNode(node) ? FILTER_ACCEPT : FILTER_SKIP
+            },
+        })
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n)
+    }
+    const parts = []
+    let total = 0
+    for (const node of nodes) {
+        const start = node === range.startContainer ? range.startOffset : 0
+        const end = node === range.endContainer ? range.endOffset : node.length
+        if (end <= start) continue
+        if (!/\S/.test(node.nodeValue.slice(start, end))) continue
+        if (!firstNonEmptyRect(makeRange(doc, node, start, end).getClientRects())) continue
+        const len = end - start
+        parts.push({ node, start, end, len })
+        total += len
+    }
+    if (total > 0) {
+        let target = Math.floor(total / 2)
+        for (const p of parts) {
+            if (target < p.len) {
+                const text = p.node.nodeValue
+                const offset = p.start + target
+                let found = -1
+                for (let i = offset; i < p.end; i++) {
+                    if (/\S/.test(text[i])) { found = i; break }
+                }
+                if (found < 0) {
+                    for (let i = offset - 1; i >= p.start; i--) {
+                        if (/\S/.test(text[i])) { found = i; break }
+                    }
+                }
+                const rect = (found >= 0 ? charRectAt(doc, p.node, found, p.start, p.end) : null)
+                    ?? firstNonEmptyRect(makeRange(doc, p.node, p.start, p.end).getClientRects())
+                if (rect) return rect
+                target = 0
+                continue
+            }
+            target -= p.len
+        }
+    }
+    // Image-only or text-less ranges fall back to the last rendered box of the range.
+    return lastNonEmptyRect(range.getClientRects())
 }
 
 customElements.define('foliate-paginator', Paginator)

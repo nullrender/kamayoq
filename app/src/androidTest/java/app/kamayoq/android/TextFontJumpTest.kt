@@ -28,7 +28,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import org.junit.After
-import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -136,17 +136,17 @@ class TextFontJumpTest {
         SystemClock.sleep(6_000)
 
         val after = evaluate("document.querySelector('foliate-view').lastLocation.cfi")
-        val still = evaluate(
-            "(() => { const range = document.querySelector('foliate-view').lastLocation.range; " +
-                "return String(range.comparePoint(anchor.startContainer, anchor.startOffset) === 0) })()",
-        )
+        val place = ReflowAnchorProbe.parseKeptPlace(evaluate(ReflowAnchorProbe.CHECK_KEPT_PLACE_SCRIPT))
         val now = evaluate("document.querySelector('foliate-view').lastLocation.range.toString().slice(0, 60)")
         val events = evaluate("JSON.stringify(globalThis.probe)")
         Log.i(
             "KamayoqMeasure",
-            "Font jump, $where: sections loaded $loaded; before $before \"$top\"; after $after \"$now\"; start still shows $still; events $events",
+            "Font jump, $where: sections loaded $loaded; before $before \"$top\"; after $after \"$now\"; kept ${place.summary}; events $events",
         )
-        assertEquals("$where: sections loaded $loaded; before $before \"$top\", after $after \"$now\"; events $events", "true", still)
+        assertTrue(
+            "$where: sections loaded $loaded; before $before \"$top\", after $after \"$now\"; ${place.summary}; events $events",
+            place.kept,
+        )
     }
 
     @Test

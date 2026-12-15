@@ -27,6 +27,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -130,13 +131,10 @@ class TextReaderOwnFontTest {
         compose.waitForIdle()
         Thread.sleep(4_000)
 
-        val kept = evaluate(
-            "(() => { const range = document.querySelector('foliate-view').lastLocation.range; " +
-                "return String(range.comparePoint(anchor.startContainer, anchor.startOffset) === 0) })()",
-        )
+        val kept = ReflowAnchorProbe.parseKeptPlace(evaluate(ReflowAnchorProbe.CHECK_KEPT_PLACE_SCRIPT))
         val after = top()
-        Log.i("KamayoqMeasure", "App path, book with its own ${if (openType) "OpenType" else "TrueType"} font reopened at ${place.fraction.value}, EB Garamond chosen in the panel: start kept $kept; before \"$before\", now \"$after\"; font chosen ${settings.general.font}")
+        Log.i("KamayoqMeasure", "App path, book with its own ${if (openType) "OpenType" else "TrueType"} font reopened at ${place.fraction.value}, EB Garamond chosen in the panel: kept ${kept.summary}; before \"$before\", now \"$after\"; font chosen ${settings.general.font}")
         assertEquals(ReadingFont.GARAMOND, settings.general.font)
-        assertEquals("before \"$before\", now \"$after\"", "true", kept)
+        assertTrue("before \"$before\", now \"$after\"; ${kept.summary}", kept.kept)
     }
 }

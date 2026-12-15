@@ -28,6 +28,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -100,11 +101,11 @@ class TextOwnFontTest {
             "return String(loaded && doc.defaultView.getComputedStyle(doc.querySelector('p')).fontFamily.includes('Letra do livro')) })()",
     )
 
-    // The text of the page's start, and whether that place is still inside what shows.
-    private fun startStillShows(): String = evaluate(
-        "(() => { const range = document.querySelector('foliate-view').lastLocation.range; " +
-            "return String(range.comparePoint(anchor.startContainer, anchor.startOffset) === 0) })()",
-    )
+    // Whether the old passage stayed on screen: its start is still visible, or
+    // (in paginated mode) the footer guard advanced one page while keeping at
+    // least half of the old passage on screen.
+    private fun placeStillShows(): ReflowAnchorProbe.KeptPlace =
+        ReflowAnchorProbe.parseKeptPlace(evaluate(ReflowAnchorProbe.CHECK_KEPT_PLACE_SCRIPT))
 
     private fun choosingFontKeepsThePlace(flow: ReaderFlow, where: String, secondChapter: Boolean = true, openType: Boolean = false) {
         open(flow, openType)
@@ -126,10 +127,10 @@ class TextOwnFontTest {
         val chosen = TextSettings.DEFAULT.change(TextScope.ALL_TEXT_WORKS, TextEdit.Font(ReadingFont.LITERATA))
         instrumentation.runOnMainSync { webView.applyLook(PageLook.command(shown(chosen))) }
         SystemClock.sleep(4_000)
-        val kept = startStillShows()
+        val place = placeStillShows()
         val after = evaluate("document.querySelector('foliate-view').lastLocation.range.toString().slice(0, 60)")
-        Log.i("KamayoqMeasure", "$where, book with its own font, Literata chosen after $turns turns to the second chapter (sections loaded: $loaded): start kept $kept; before \"$before\", now \"$after\"")
-        assertEquals("before \"$before\", now \"$after\"", "true", kept)
+        Log.i("KamayoqMeasure", "$where, book with its own font, Literata chosen after $turns turns to the second chapter (sections loaded: $loaded): kept ${place.summary}; before \"$before\", now \"$after\"")
+        assertTrue("before \"$before\", now \"$after\"; ${place.summary}", place.kept)
     }
 
     @Test

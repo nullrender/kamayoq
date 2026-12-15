@@ -33,6 +33,8 @@ class EpubFixturesTest {
     private val allEpubs =
         listOf(
             EpubFixtures.short(),
+            EpubFixtures.styled(),
+            EpubFixtures.illustrated(),
             EpubFixtures.compiled(),
             EpubFixtures.epub2WithNcx(),
             EpubFixtures.hostile(),

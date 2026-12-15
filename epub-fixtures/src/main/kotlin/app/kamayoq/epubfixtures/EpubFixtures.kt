@@ -52,6 +52,29 @@ object EpubFixtures {
     }
 
     /**
+     * EPUB 3 with a heading, a superscript footnote mark, an empty marker span, a hidden footnote
+     * aside, and a section containing an inline image, for reflow anchor checks on non-prose pages.
+     */
+    fun illustrated(): ByteArray {
+        val hiddenNote = "Nota oculta que não aparece na página e não deve deslocar o ponto médio. ".repeat(12)
+        val first = Section(
+            "s1.xhtml",
+            "Capítulo 1",
+            """<p>A maré subiu cedo<sup style="line-height: 0">1</sup><span class="marca"></span> antes que o farol acendesse.</p>""" + "\n" +
+                """<aside style="display: none">$hiddenNote</aside>""" + "\n" +
+                paragraphs(1, 6),
+        )
+        val second = Section(
+            "s2.xhtml",
+            "Ilustração",
+            """<figure style="margin: 0"><img id="fig" src="data:image/png;base64,$TINY_PNG_BASE64" style="display: block; width: 220px; height: 220px;" alt="Ilustração"/></figure>""" + "\n" +
+                paragraphs(2, 6),
+        )
+        val sections = listOf(first, second)
+        return epub3("Livro ilustrado", sections, sections.map { TocItem(it.title, it.file) })
+    }
+
+    /**
      * EPUB 3 built as a bought ebook converted by Calibre is: the font comes in a second stylesheet,
      * the body's class sets it with justified, hyphenated text, an indent in percent, side margins in
      * points and padding above and below; paragraphs of many lengths carry empty print-page markers.
@@ -385,6 +408,9 @@ object EpubFixtures {
     private fun String.flat() = trim().lines().joinToString("\n") { it.trimStart() }
 
     private const val PARAGRAPH_BYTES = 1_000
+    // Valid 1x1 black PNG so image reflow tests load without external resources.
+    private const val TINY_PNG_BASE64 =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
 
     /** Distinct text per paragraph, so a position can be told from the words on screen. */
     private fun paragraphs(seed: Int, count: Int) = (1..count).joinToString("\n") { number ->
