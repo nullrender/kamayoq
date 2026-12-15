@@ -1,4 +1,5 @@
 import { CHUNK_ATTRIBUTE, splitSection } from './section-chunks.js'
+import { chooseReflowPage, isAnchorVisible } from './reflow-anchor.js'
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -4633,6 +4634,32 @@ export class Paginator extends HTMLElement {
     async scrollToAnchor(anchor, select, smooth) {
         return this.#scrollToAnchor(anchor, select ? 'selection' : 'navigation', smooth)
     }
+    // Chooses the paginated spread page for a non-collapsed Range anchor when
+    // re-anchoring or restoring a saved reading range. Currently delegates to
+    // chooseReflowPage with no-op measurements so behavior stays unchanged
+    // until the footer guard is enabled.
+    #resolveReflowPage(anchor, owner, fallbackRect) {
+        const localOffset = this.#getRectMapper(owner?.view)(fallbackRect).left
+        const viewOffset = this.#getViewOffset(owner?.index ?? this.#primaryIndex)
+        const containerOffset = viewOffset + localOffset
+        const startPage = Math.floor(containerOffset / this.size + 0.01)
+        const columnCount = this.columnCount || 1
+        const columnSize = this.size / columnCount
+        const columnInSpread = Math.floor(containerOffset / columnSize + 0.01) - startPage * columnCount
+        const availableHeight = this.#lastLayout
+            ? this.#lastLayout.height - this.#marginTop - this.#marginBottom
+            : 0
+        return chooseReflowPage({
+            startPage,
+            midPage: startPage,
+            remainingHeight: Infinity,
+            availableHeight,
+            lineHeight: 0,
+            columnCount,
+            columnInSpread,
+            verticalText: this.#verticalText,
+        })
+    }
     // `focus` is `{ from }`, the element that held focus when the navigation
     // began, or null to leave focus alone.
     async #scrollToAnchor(anchor, reason = 'anchor', smooth = false, focus = null) {
@@ -4653,7 +4680,14 @@ export class Paginator extends HTMLElement {
             if (!rect) return this.scrolled
                 ? this.#scrollTo(this.#getViewOffset(this.#primaryIndex), reason)
                 : this.#scrollToPage(this.#getPagesBeforeView(this.#primaryIndex), reason)
-            await this.#scrollToRect(rect, reason, this.#viewOfAnchor(anchor))
+            const owner = this.#viewOfAnchor(anchor)
+            if (!this.scrolled && anchor?.startContainer && !anchor.collapsed
+                && (reason === 'anchor' || reason === 'navigation')) {
+                const targetPage = this.#resolveReflowPage(anchor, owner, rect)
+                await this.#scrollToPage(targetPage, reason)
+            } else {
+                await this.#scrollToRect(rect, reason, owner)
+            }
             this.#focusDestination(focus, anchor)
             return
         }
@@ -4784,23 +4818,11 @@ export class Paginator extends HTMLElement {
             this.#getRectMapper(targetView))
         return range ? { range, index: this.#primaryIndex } : undefined
     }
-    // Whether the current Range anchor starts inside the visible range.
-    // Fraction and Element anchors are never considered visible, so they
-    // keep being replaced by the visible range as before.
+    // Whether the current Range anchor is still visible on screen. Fraction
+    // and Element anchors are never considered visible, so they keep being
+    // replaced by the visible range as before.
     #anchorIsVisible(range) {
-        const anchor = this.#anchor
-        if (!anchor?.startContainer) return false
-        const node = anchor.startContainer
-        // comparePoint throws for a node rooted outside the range's document,
-        // i.e. an anchor in another section or in a torn-down document.
-        if (!node.isConnected || node.ownerDocument !== range.startContainer.ownerDocument)
-            return false
-        try {
-            return range.comparePoint(node, anchor.startOffset) === 0
-        } catch {
-            // The anchored text node has been shortened since (IndexSizeError).
-            return false
-        }
+        return isAnchorVisible(range, this.#anchor)
     }
     // Determine which view is primary based on scroll position
     #detectPrimaryView() {

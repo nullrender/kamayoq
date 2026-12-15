@@ -37,6 +37,7 @@ private val READER_FILES: Set<String> = setOf("index.html", "errors.js", "reader
     "epub",
     "epubcfi",
     "paginator",
+    "reflow-anchor",
     "section-chunks",
     "progress",
     "overlayer",
