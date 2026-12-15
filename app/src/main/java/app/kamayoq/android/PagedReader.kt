@@ -163,17 +163,21 @@ private fun Modifier.pinchZoom(onZoomed: (Boolean) -> Unit): Modifier = composed
         .pointerInput(Unit) {
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false)
+                // A gesture that had two fingers stays the pinch's to its end: the finger left after
+                // closing it back to whole must not turn the page.
+                var pinched = false
                 do {
                     val event = awaitPointerEvent()
                     val fingers = event.changes.count { it.pressed }
-                    if (fingers >= 2 || scale > 1f) {
+                    if (fingers >= 2) pinched = true
+                    if (pinched || scale > 1f) {
                         val pan = event.calculatePan()
                         scale = (scale * event.calculateZoom()).coerceIn(1f, MAX_ZOOM)
                         val maxX = (scale - 1) * size.width / 2
                         val maxY = (scale - 1) * size.height / 2
                         offset = Offset((offset.x + pan.x).coerceIn(-maxX, maxX), (offset.y + pan.y).coerceIn(-maxY, maxY))
                         onZoomed(scale > 1f)
-                        if (fingers >= 2 || pan != Offset.Zero) event.changes.forEach { it.consume() }
+                        if (pinched || pan != Offset.Zero) event.changes.forEach { it.consume() }
                     }
                 } while (event.changes.any { it.pressed })
             }
