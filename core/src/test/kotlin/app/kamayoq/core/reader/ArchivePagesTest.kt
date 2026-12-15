@@ -213,4 +213,33 @@ class ArchivePagesTest {
         val text = "<?xml version=\"1.0\" encoding=\"x-made-up\"?><ComicInfo><Genre>Mangá</Genre></ComicInfo>"
         assertEquals(listOf("Mangá"), ComicInfo.parse(text.toByteArray()).genre)
     }
+
+    // Gemini's review of slice 6, finding 11: cases the plan promised and no test held.
+    @Test
+    fun `dado um ComicInfo acima de 1 MB, então ele não diz nada e as páginas abrem`() {
+        val padding = "<!-- " + "x".repeat(ComicInfo.MAX_BYTES) + " -->"
+        val big = "<ComicInfo><Manga>YesAndRightToLeft</Manga>$padding</ComicInfo>"
+        val (info, pages) = opened(withComicInfo(big)) { it.comicInfo to it.pages.size }
+
+        assertEquals(ComicInfo.NONE, info)
+        assertEquals(2, pages)
+    }
+
+    @Test
+    fun `dado dois ComicInfo, então vale o mais perto da raiz`() {
+        val bytes = ByteArrayOutputStream()
+        ZipOutputStream(bytes).use { zip ->
+            for ((name, content) in listOf(
+                "extras/ComicInfo.xml" to "<ComicInfo><Manga>No</Manga></ComicInfo>",
+                "01.jpg" to "01.jpg",
+                "ComicInfo.xml" to "<ComicInfo><Manga>YesAndRightToLeft</Manga></ComicInfo>",
+            )) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(content.toByteArray())
+                zip.closeEntry()
+            }
+        }
+
+        assertEquals(MangaField.YES_AND_RIGHT_TO_LEFT, opened(bytes.toByteArray()) { it.comicInfo.manga })
+    }
 }

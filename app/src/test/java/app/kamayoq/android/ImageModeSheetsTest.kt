@@ -22,6 +22,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -29,6 +30,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import app.kamayoq.core.progress.ChapterProgress
@@ -170,5 +172,27 @@ class ImageModeSheetsTest {
         // No line limit: under Robolectric's text measure a long word overflows the column whatever
         // the limit, so the test checks what the fix promises, that no line of it is cut.
         assertEquals(Int.MAX_VALUE, layouts.single().layoutInput.maxLines)
+    }
+
+    // Gemini's review of slice 6, finding 11: the change of mode was only tried at the first image,
+    // where it opened, so it proved nothing about keeping the image on screen.
+    @Test
+    fun `dado a Tira na imagem 3, quando escolho Páginas para a esquerda pelo Modo, então a imagem 3 continua`() {
+        val chapter = OpenedChapter("chapter", List(5) { PageImage(100, 300) { ByteArrayInputStream(ByteArray(0)) } }, ChapterProgress.NEVER_OPENED) {}
+        compose.setContent {
+            ImageReader(app.store, chapter, OpeningTurns(), 0, "Obra · Cap. 1", null, "test-device", detectedAs(ImageMode.STRIP), {}, {})
+        }
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(2)
+        compose.waitForIdle()
+        compose.onRoot().performTouchInput { click(Offset(width / 2f, height / 2f)) }
+        compose.waitForIdle()
+
+        compose.onNodeWithText(text(R.string.reader_mode)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(text(R.string.reader_image_mode_rtl)).performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithContentDescription(text(R.string.reader_page_label, 3, 5)).assertIsDisplayed()
+        compose.onNodeWithContentDescription(text(R.string.reader_page_label, 1, 5)).assertDoesNotExist()
     }
 }

@@ -113,7 +113,7 @@ class ImageModeDetectionTest {
     }
 
     @Test
-    fun `dado Páginas pelo Manga, então o ComicInfo ganha das palavras na direção`() {
+    fun `dado Páginas por larguras variando, então o Manga do ComicInfo ganha das palavras na direção`() {
         assertEquals(leftToRight, detect(scanned, "Japanese", manga = MangaField.NO).mode)
         assertEquals(rightToLeft, detect(scanned, "Korean", manga = MangaField.YES_AND_RIGHT_TO_LEFT).mode)
     }

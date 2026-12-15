@@ -295,4 +295,14 @@ class StripReadingTest {
         assertEquals(7, again.startPage)
         assertNull(again.show(7, now.plusSeconds(1)))
     }
+
+    // Gemini's review of slice 6, finding 11.
+    @Test
+    fun `dado um capítulo lido até o bloco de fim, quando abre e sai sem se mover, então nada é gravado`() {
+        val read = ChapterProgress(ReadMark(earlier, ReadMarkSource.READ_TO_END), at(TOTAL), completeReads = 1)
+        val reading = open(read)
+
+        assertNull(reading.show(0, now))
+        assertEquals(read, reading.progress)
+    }
 }
