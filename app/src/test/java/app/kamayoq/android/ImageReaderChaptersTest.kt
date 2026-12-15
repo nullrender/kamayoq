@@ -3,7 +3,9 @@ package app.kamayoq.android
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -53,5 +55,32 @@ class ImageReaderChaptersTest {
         compose.waitForIdle()
 
         assertEquals("c3", opened)
+    }
+
+    // Gemini's review of slice 6, finding 10: the rows were read when the chapter opened, so the
+    // chapter just read still said "not read".
+    @Test
+    fun `dado o capítulo lido até o bloco de fim, quando abro Capítulos, então ele aparece como lido`() {
+        val chapter = OpenedChapter("c2", List(2) { PageImage(100, 150) { ByteArrayInputStream(ByteArray(0)) } }, ChapterProgress.NEVER_OPENED) {}
+        val rows = listOf(
+            ReaderChapterRow("c1", "Capítulo 1", read = true, percent = null),
+            ReaderChapterRow("c2", "Capítulo 2", read = false, percent = null),
+        )
+        compose.setContent {
+            ImageReader(
+                app.store, chapter, OpeningTurns(), 0, "Teto x Egen · Capítulo 2", null, "test-device", detectedAs(ImageMode.PAGES_LEFT_TO_RIGHT), {}, {},
+                chapterRows = rows,
+            )
+        }
+        repeat(2) {
+            compose.onRoot().performTouchInput { click(Offset(width * 0.9f, height / 2f)) }
+            compose.waitForIdle()
+        }
+
+        compose.onNodeWithText(app.getString(R.string.reader_chapters)).performClick()
+        compose.waitForIdle()
+
+        compose.onAllNodesWithText(app.getString(R.string.reader_chapter_read)).assertCountEquals(2)
+        compose.onNodeWithText(app.getString(R.string.reader_chapter_unread)).assertDoesNotExist()
     }
 }
