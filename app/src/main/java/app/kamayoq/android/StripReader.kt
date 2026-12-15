@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,6 +45,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -51,6 +53,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -148,95 +151,102 @@ fun ImageReader(
     // While the hint shows, nothing behind it takes focus or a touch: it is read first, as in the text reader.
     val hintShowing = hintShown && mode == ImageMode.PAGES_RIGHT_TO_LEFT
     val controlsAction = stringResource(if (showControls) R.string.reader_hide_controls else R.string.reader_show_controls)
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(if (mode == ImageMode.STRIP) MaterialTheme.colorScheme.background else Color.Black)
-            // The same as the tap in the middle, for TalkBack.
-            .semantics {
-                if (!hintShowing) {
-                    onClick(label = controlsAction) {
-                        showControls = !showControls
-                        true
+    // The touch zones are physical, left and right of the screen: the reader lays out left to right
+    // whatever the system's language, and only its sheets, which are text, keep the system's direction.
+    val systemDirection = LocalLayoutDirection.current
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(if (mode == ImageMode.STRIP) MaterialTheme.colorScheme.background else Color.Black)
+                // The same as the tap in the middle, for TalkBack.
+                .semantics {
+                    if (!hintShowing) {
+                        onClick(label = controlsAction) {
+                            showControls = !showControls
+                            true
+                        }
+                    }
+                },
+        ) {
+            val toggle = { showControls = !showControls }
+            // Room at the end of the chapter for the bars below while they show, so the end block's
+            // buttons scroll above them (S24 test of r859, 27/11/2026).
+            val bottomInset = if (showControls) with(LocalDensity.current) { controlsHeight.toDp() } else 0.dp
+            val sought = { seek = null }
+            val end: @Composable () -> Unit = {
+                ImageEndBlock(chapterName, workTitle, nextChapterName, onNext, chapterRows?.let { { chaptersOpen = true } }, onBack)
+            }
+            // A new mode lays the chapter out again from the image on screen, not from where it opened.
+            key(mode) {
+                Box(modifier = if (hintShowing) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {
+                    val from = remember { shownPage }
+                    if (mode == ImageMode.STRIP) {
+                        StripPages(chapter, from, end, onShown, toggle, seek, sought, bottomInset)
+                    } else {
+                        PagedPages(chapter, from, end, mode, onShown, toggle, seek, sought, bottomInset)
                     }
                 }
-            },
-    ) {
-        val toggle = { showControls = !showControls }
-        // Room at the end of the chapter for the bars below while they show, so the end block's
-        // buttons scroll above them (S24 test of r859, 27/11/2026).
-        val bottomInset = if (showControls) with(LocalDensity.current) { controlsHeight.toDp() } else 0.dp
-        val sought = { seek = null }
-        val end: @Composable () -> Unit = {
-            ImageEndBlock(chapterName, workTitle, nextChapterName, onNext, chapterRows?.let { { chaptersOpen = true } }, onBack)
-        }
-        // A new mode lays the chapter out again from the image on screen, not from where it opened.
-        key(mode) {
-            Box(modifier = if (hintShowing) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {
-                val from = remember { shownPage }
-                if (mode == ImageMode.STRIP) {
-                    StripPages(chapter, from, end, onShown, toggle, seek, sought, bottomInset)
-                } else {
-                    PagedPages(chapter, from, end, mode, onShown, toggle, seek, sought, bottomInset)
+            }
+            if (!showControls) {
+                ImageReaderTrace(shownPage, chapter.pages.size, mode, Modifier.align(Alignment.BottomCenter))
+            }
+            if (saveFailed) {
+                Text(
+                    stringResource(R.string.reader_save_failed),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surface)
+                        .safeDrawingPadding()
+                        .padding(16.dp)
+                        .announced(),
+                )
+            }
+            if (showControls && !hintShowing) {
+                val placeText = place?.let { stringResource(R.string.reader_chapter_of, it.number, it.total) }
+                ImageReaderTopBar(title, placeText, mode, onBack, Modifier.align(Alignment.TopCenter).safeDrawingPadding())
+                Column(modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { controlsHeight = it.height }.safeDrawingPadding()) {
+                    ImageReaderBottomBar(
+                        page = shownPage,
+                        total = chapter.pages.size,
+                        mode = mode,
+                        onSeek = { seek = it },
+                        onPreviousChapter = onPreviousChapter,
+                        onNextChapter = nextChapterName?.let { onNext },
+                    )
+                    ImageReaderActions(
+                        onChapters = chapterRows?.let { { chaptersOpen = true } },
+                        onMode = { quickOpen = true },
+                        onSettings = { settingsOpen = true },
+                    )
                 }
             }
-        }
-        if (!showControls) {
-            ImageReaderTrace(shownPage, chapter.pages.size, mode, Modifier.align(Alignment.BottomCenter))
-        }
-        if (saveFailed) {
-            Text(
-                stringResource(R.string.reader_save_failed),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface)
-                    .safeDrawingPadding()
-                    .padding(16.dp)
-                    .announced(),
-            )
-        }
-        if (showControls && !hintShowing) {
-            val placeText = place?.let { stringResource(R.string.reader_chapter_of, it.number, it.total) }
-            ImageReaderTopBar(title, placeText, mode, onBack, Modifier.align(Alignment.TopCenter).safeDrawingPadding())
-            Column(modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { controlsHeight = it.height }.safeDrawingPadding()) {
-                ImageReaderBottomBar(
-                    page = shownPage,
-                    total = chapter.pages.size,
-                    mode = mode,
-                    onSeek = { seek = it },
-                    onPreviousChapter = onPreviousChapter,
-                    onNextChapter = nextChapterName?.let { onNext },
-                )
-                ImageReaderActions(
-                    onChapters = chapterRows?.let { { chaptersOpen = true } },
-                    onMode = { quickOpen = true },
-                    onSettings = { settingsOpen = true },
+            if (hintShowing) {
+                PagesHint(
+                    onDismiss = {
+                        hintShown = false
+                        onRightToLeftHintSeen()
+                    },
+                    rightToLeft = true,
                 )
             }
-        }
-        if (hintShowing) {
-            PagesHint(
-                onDismiss = {
-                    hintShown = false
-                    onRightToLeftHintSeen()
-                },
-                rightToLeft = true,
-            )
-        }
-        if (quickOpen) {
-            ImageModeQuickSheet(settings, onChoose = { change(settings.choose(ImageScope.THIS_WORK, it)) }, onDismiss = { quickOpen = false })
-        }
-        if (settingsOpen) {
-            ImageSettingsSheet(settings, onSettings = change, onDismiss = { settingsOpen = false })
-        }
-        if (chaptersOpen && chapterRows != null) {
-            // The open chapter as this reading leaves it now, not as it was when the chapter opened.
-            val progress = reading.progress
-            val read = progress.readMark != null
-            val percent = (progress.position as? StripPosition)?.let { it.page * 100 / it.totalPages }?.takeIf { !read && it in 1..99 }
-            val rows = chapterRows.map { row -> if (row.id == chapter.chapterId) row.copy(read = read, percent = percent) else row }
-            ReaderChaptersSheet(rows, chapter.chapterId, onOpen = { chaptersOpen = false; onOpenChapter(it) }, onDismiss = { chaptersOpen = false })
+            CompositionLocalProvider(LocalLayoutDirection provides systemDirection) {
+                if (quickOpen) {
+                    ImageModeQuickSheet(settings, onChoose = { change(settings.choose(ImageScope.THIS_WORK, it)) }, onDismiss = { quickOpen = false })
+                }
+                if (settingsOpen) {
+                    ImageSettingsSheet(settings, onSettings = change, onDismiss = { settingsOpen = false })
+                }
+                if (chaptersOpen && chapterRows != null) {
+                    // The open chapter as this reading leaves it now, not as it was when the chapter opened.
+                    val progress = reading.progress
+                    val read = progress.readMark != null
+                    val percent = (progress.position as? StripPosition)?.let { it.page * 100 / it.totalPages }?.takeIf { !read && it in 1..99 }
+                    val rows = chapterRows.map { row -> if (row.id == chapter.chapterId) row.copy(read = read, percent = percent) else row }
+                    ReaderChaptersSheet(rows, chapter.chapterId, onOpen = { chaptersOpen = false; onOpenChapter(it) }, onDismiss = { chaptersOpen = false })
+                }
+            }
         }
     }
 }
