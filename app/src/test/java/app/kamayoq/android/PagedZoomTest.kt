@@ -7,6 +7,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
@@ -92,5 +93,43 @@ class PagedZoomTest {
         swipe()
 
         image(2).assertIsDisplayed()
+    }
+
+    // Gemini's review of slice 6, finding 8.
+    @Test
+    fun `dado uma pinça fechada até o inteiro, quando um dedo sai e o outro arrasta, então a página não vira`() {
+        show()
+
+        compose.onRoot().performTouchInput {
+            val far = width * 0.4f
+            down(0, center - Offset(40f, 0f))
+            down(1, center + Offset(40f, 0f))
+            moveTo(0, center - Offset(far, 0f))
+            moveTo(1, center + Offset(far, 0f))
+            moveTo(0, center - Offset(40f, 0f))
+            moveTo(1, center + Offset(40f, 0f))
+            up(1)
+            for (step in 1..8) moveTo(0, center - Offset(40f + step * 30f, 0f))
+            up(0)
+        }
+        compose.waitForIdle()
+
+        image(1).assertIsDisplayed()
+        image(2).assertIsNotDisplayed()
+    }
+
+    @Test
+    fun `dado a página 1 ampliada, quando viro para a 2 e volto, então a 1 está inteira`() {
+        show()
+        pinch(out = true)
+        image(1).assert(zoomedIn)
+
+        compose.onRoot().performTouchInput { click(Offset(width * 0.9f, height / 2f)) }
+        compose.waitForIdle()
+        compose.onRoot().performTouchInput { click(Offset(width * 0.1f, height / 2f)) }
+        compose.waitForIdle()
+
+        image(1).assertIsDisplayed()
+        image(1).assert(!zoomedIn)
     }
 }
