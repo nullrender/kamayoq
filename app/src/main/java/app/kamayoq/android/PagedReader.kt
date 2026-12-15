@@ -5,6 +5,11 @@ import android.graphics.BitmapFactory
 import android.util.Log
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -122,7 +127,13 @@ internal fun PagedPages(
             modifier = Modifier.fillMaxSize(),
         ) { index ->
             if (index == total) {
-                Box(modifier = Modifier.fillMaxSize().background(LocalPalette.current.background), contentAlignment = Alignment.Center) { end() }
+                // It scrolls and keeps to the screen's edges: in landscape or with a large font the
+                // block is taller than the screen, and its buttons must still be reached.
+                Box(
+                    modifier = Modifier.fillMaxSize().background(LocalPalette.current.background).verticalScroll(rememberScrollState())
+                        .heightIn(min = with(LocalDensity.current) { height.toDp() }).safeDrawingPadding(),
+                    contentAlignment = Alignment.Center,
+                ) { end() }
             } else {
                 val label = stringResource(R.string.reader_page_label, index + 1, total)
                 Box(modifier = Modifier.fillMaxSize().semantics { contentDescription = label }.pinchZoom { zoomed = it }, contentAlignment = Alignment.Center) {
