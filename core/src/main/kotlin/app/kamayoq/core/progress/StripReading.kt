@@ -41,9 +41,10 @@ class StripReading private constructor(
 
     /**
      * Where the chapter opens (section 9): where it stopped, unless the last reading reached the
-     * end, or the file now has another number of images.
+     * end, or the file now has another number of images. A screen made again goes on where its
+     * opening was, the end block included.
      */
-    val startPage: Int = saved.position?.strip()
+    val startPage: Int = continued?.page?.coerceIn(0, totalPages) ?: saved.position?.strip()
         ?.takeIf { (it.totalPages == totalPages || it.device == KavitaDevice.NAME) && !it.isAtEnd }
         // Kavita may count pages differently (hidden folders, for one): its page still says where.
         ?.page
@@ -54,12 +55,15 @@ class StripReading private constructor(
         private set
 
     // Lives with the opening, not in the saved progress: a new opening may count a new complete read.
-    private var endCounted = false
+    private var endCounted = continued?.endCounted ?: false
 
     // Opening a chapter and leaving is not a reading (Gustavo's decision of 22/11/2026, P1): nothing
     // is saved until another image, or the end block, is shown. A very tall image read halfway may
     // not save; that limit was accepted with the decision.
-    private var moved = false
+    private var moved = continued?.moved ?: false
+
+    // The image or end block on screen, for a screen made again.
+    private var shownPage = startPage
 
     /**
      * Records that [page] is on screen and returns the progress to save. Null is nothing to save: a
@@ -68,6 +72,7 @@ class StripReading private constructor(
      */
     fun show(page: Int, at: Instant): ChapterProgress? {
         if (page < 0 || page > totalPages) return null
+        shownPage = page
         if (!moved && page == startPage) return null
         moved = true
         val current = progress.position?.strip()
@@ -90,7 +95,7 @@ class StripReading private constructor(
     }
 
     /** What a screen made again needs to go on with this opening. */
-    val continuation: StripContinuation get() = StripContinuation(startPage, endCounted = false, moved = false)
+    val continuation: StripContinuation get() = StripContinuation(shownPage, endCounted, moved)
 
     companion object {
         /**
