@@ -146,7 +146,9 @@ internal fun ImageReaderBottomBar(
 @Composable
 private fun PageSlider(page: Int, total: Int, rightToLeft: Boolean, onSeek: (Int) -> Unit, modifier: Modifier) {
     val shown = shownNumber(page, total)
-    // While the thumb moves, the slider shows where it is; the reader goes there when it stops.
+    // While the thumb moves, the slider shows where it is; the reader goes there when it stops. A
+    // plain bar, without a tick for each image (his decision of 15/12/2026): the value is rounded
+    // to the image the number under it says.
     var dragged by remember(page, total) { mutableStateOf<Float?>(null) }
     val value = dragged ?: shown.toFloat()
     val number = value.roundToInt()
@@ -162,7 +164,6 @@ private fun PageSlider(page: Int, total: Int, rightToLeft: Boolean, onSeek: (Int
                     dragged = null
                 },
                 valueRange = 1f..total.coerceAtLeast(2).toFloat(),
-                steps = (total - 2).coerceAtLeast(0),
                 enabled = total > 1,
                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = description },
             )
