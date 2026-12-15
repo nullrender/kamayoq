@@ -11,6 +11,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -48,6 +50,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -106,6 +109,7 @@ fun ImageReader(
     // The image on screen, for the bars; a jump asked by the slider, until the pages reach it.
     var shownPage by remember(reading) { mutableIntStateOf(reading.startPage) }
     var seek by remember(reading) { mutableStateOf<Int?>(null) }
+    var controlsHeight by remember { mutableIntStateOf(0) }
     // A change applies at once and is kept; the chapter goes on at the image on screen.
     var settings by remember(modeSettings) { mutableStateOf(modeSettings) }
     val mode = settings.effective
@@ -149,6 +153,9 @@ fun ImageReader(
             },
     ) {
         val toggle = { showControls = !showControls }
+        // Room at the end of the chapter for the bars below while they show, so the end block's
+        // buttons scroll above them (S24 test of r859, 27/11/2026).
+        val bottomInset = if (showControls) with(LocalDensity.current) { controlsHeight.toDp() } else 0.dp
         val sought = { seek = null }
         val end: @Composable () -> Unit = {
             ImageEndBlock(chapterName, workTitle, nextChapterName, onNext, chapterRows?.let { { chaptersOpen = true } }, onBack)
@@ -158,9 +165,9 @@ fun ImageReader(
             Box(modifier = if (hintShowing) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {
                 val from = remember { shownPage }
                 if (mode == ImageMode.STRIP) {
-                    StripPages(chapter, from, end, onShown, toggle, seek, sought)
+                    StripPages(chapter, from, end, onShown, toggle, seek, sought, bottomInset)
                 } else {
-                    PagedPages(chapter, from, end, mode, onShown, toggle, seek, sought)
+                    PagedPages(chapter, from, end, mode, onShown, toggle, seek, sought, bottomInset)
                 }
             }
         }
@@ -182,7 +189,7 @@ fun ImageReader(
         if (showControls && !hintShowing) {
             val placeText = place?.let { stringResource(R.string.reader_chapter_of, it.number, it.total) }
             ImageReaderTopBar(title, placeText, mode, onBack, Modifier.align(Alignment.TopCenter).safeDrawingPadding())
-            Column(modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding()) {
+            Column(modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { controlsHeight = it.height }.safeDrawingPadding()) {
                 ImageReaderBottomBar(
                     page = shownPage,
                     total = chapter.pages.size,
@@ -229,6 +236,7 @@ private fun StripPages(
     onToggleControls: () -> Unit,
     seek: Int?,
     onSought: () -> Unit,
+    bottomInset: Dp,
 ) {
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = startPage)
     LaunchedEffect(seek) {
@@ -256,7 +264,7 @@ private fun StripPages(
             },
     ) {
         val screenWidth = constraints.maxWidth
-        LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomInset)) {
             itemsIndexed(chapter.pages) { index, page ->
                 val label = stringResource(R.string.reader_page_label, index + 1, chapter.pages.size)
                 Box(modifier = Modifier.semantics { contentDescription = label }) { StripPage(page, screenWidth) }

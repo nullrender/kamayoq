@@ -18,6 +18,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +39,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -73,6 +75,7 @@ internal fun PagedPages(
     onToggleControls: () -> Unit,
     seek: Int?,
     onSought: () -> Unit,
+    bottomInset: Dp,
 ) {
     val total = chapter.pages.size
     val pager = rememberPagerState(initialPage = startPage) { total + 1 }
@@ -131,7 +134,7 @@ internal fun PagedPages(
                 // block is taller than the screen, and its buttons must still be reached.
                 Box(
                     modifier = Modifier.fillMaxSize().background(LocalPalette.current.background).verticalScroll(rememberScrollState())
-                        .heightIn(min = with(LocalDensity.current) { height.toDp() }).safeDrawingPadding(),
+                        .heightIn(min = with(LocalDensity.current) { height.toDp() }).safeDrawingPadding().padding(bottom = bottomInset),
                     contentAlignment = Alignment.Center,
                 ) { end() }
             } else {
