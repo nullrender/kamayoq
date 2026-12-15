@@ -56,6 +56,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import app.kamayoq.core.progress.StripContinuation
+import app.kamayoq.core.progress.StripPosition
 import app.kamayoq.core.progress.StripReading
 import app.kamayoq.core.reader.ImageMode
 import app.kamayoq.core.reader.ImageModeSettings
@@ -230,7 +231,12 @@ fun ImageReader(
             ImageSettingsSheet(settings, onSettings = change, onDismiss = { settingsOpen = false })
         }
         if (chaptersOpen && chapterRows != null) {
-            ReaderChaptersSheet(chapterRows, chapter.chapterId, onOpen = { chaptersOpen = false; onOpenChapter(it) }, onDismiss = { chaptersOpen = false })
+            // The open chapter as this reading leaves it now, not as it was when the chapter opened.
+            val progress = reading.progress
+            val read = progress.readMark != null
+            val percent = (progress.position as? StripPosition)?.let { it.page * 100 / it.totalPages }?.takeIf { !read && it in 1..99 }
+            val rows = chapterRows.map { row -> if (row.id == chapter.chapterId) row.copy(read = read, percent = percent) else row }
+            ReaderChaptersSheet(rows, chapter.chapterId, onOpen = { chaptersOpen = false; onOpenChapter(it) }, onDismiss = { chaptersOpen = false })
         }
     }
 }
