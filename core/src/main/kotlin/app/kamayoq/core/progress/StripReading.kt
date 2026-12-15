@@ -25,8 +25,19 @@ object KavitaDevice {
     const val NAME = "kavita"
 }
 
+/**
+ * Where an opening stood when its screen was made again (the phone turned, the process killed): the
+ * image or end block on screen, and what it had already counted, so the opening goes on as one.
+ */
+data class StripContinuation(val page: Int, val endCounted: Boolean, val moved: Boolean)
+
 /** One opening of a chapter in the Strip, from the saved progress to each image shown. */
-class StripReading private constructor(saved: ChapterProgress, val totalPages: Int, private val device: String) {
+class StripReading private constructor(
+    saved: ChapterProgress,
+    val totalPages: Int,
+    private val device: String,
+    continued: StripContinuation?,
+) {
 
     /**
      * Where the chapter opens (section 9): where it stopped, unless the last reading reached the
@@ -78,9 +89,15 @@ class StripReading private constructor(saved: ChapterProgress, val totalPages: I
         return progress
     }
 
+    /** What a screen made again needs to go on with this opening. */
+    val continuation: StripContinuation get() = StripContinuation(startPage, endCounted = false, moved = false)
+
     companion object {
-        /** A chapter without images cannot be read in the Strip, so it is refused (null). */
-        fun open(saved: ChapterProgress, totalPages: Int, device: String): StripReading? =
-            if (totalPages < 1) null else StripReading(saved, totalPages, device)
+        /**
+         * A chapter without images cannot be read in the Strip, so it is refused (null). [continued]
+         * is the same opening going on in a screen made again.
+         */
+        fun open(saved: ChapterProgress, totalPages: Int, device: String, continued: StripContinuation? = null): StripReading? =
+            if (totalPages < 1) null else StripReading(saved, totalPages, device, continued)
     }
 }

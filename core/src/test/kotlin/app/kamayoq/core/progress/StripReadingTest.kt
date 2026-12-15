@@ -258,4 +258,41 @@ class StripReadingTest {
 
         assertEquals(5, StripReading.open(saved, totalPages = 6, device = "phone-a")?.startPage)
     }
+
+    // Gemini's review of slice 6, finding 9: turning the phone made the screen again, and the new
+    // opening went back to the first image from the end block, and counted the end once more.
+    @Test
+    fun `dado a leitura no bloco de fim, quando a tela é refeita, então ela continua no bloco de fim e não soma outra leitura`() {
+        val reading = open(ChapterProgress.NEVER_OPENED)
+        val atEnd = reading.read(1, TOTAL)
+        assertEquals(1, atEnd.completeReads)
+
+        val again = assertNotNull(StripReading.open(atEnd, TOTAL, device, reading.continuation))
+
+        assertEquals(TOTAL, again.startPage)
+        assertEquals(1, again.show(TOTAL, now.plusSeconds(60))?.completeReads ?: again.progress.completeReads)
+    }
+
+    @Test
+    fun `dado a leitura na imagem 12 depois de se mover, quando a tela é refeita, então ela continua na 12 e a volta à 12 não é a abertura`() {
+        val reading = open(ChapterProgress.NEVER_OPENED)
+        val at12 = reading.read(5, 12)
+
+        val again = assertNotNull(StripReading.open(at12, TOTAL, device, reading.continuation))
+
+        assertEquals(12, again.startPage)
+        assertEquals(StripContinuation(12, endCounted = false, moved = true), again.continuation)
+    }
+
+    @Test
+    fun `dado uma abertura ainda parada na imagem em que abriu, quando a tela é refeita, então continua sem nada para gravar`() {
+        val saved = ChapterProgress(readMark = null, position = at(7), completeReads = 0)
+        val reading = open(saved)
+        reading.show(7, now)
+
+        val again = assertNotNull(StripReading.open(saved, TOTAL, device, reading.continuation))
+
+        assertEquals(7, again.startPage)
+        assertNull(again.show(7, now.plusSeconds(1)))
+    }
 }
