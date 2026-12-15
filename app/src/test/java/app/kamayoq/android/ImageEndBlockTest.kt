@@ -7,6 +7,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.geometry.Offset
@@ -116,5 +120,31 @@ class ImageEndBlockTest {
         compose.waitForIdle()
 
         compose.onNodeWithText(text(R.string.reader_back_to_work)).performScrollTo().assertIsDisplayed()
+    }
+
+    // S24 test of r859 (27/11/2026): at the end of a Strip chapter with the controls shown, the bars
+    // below covered the end block's buttons and the strip could not scroll further.
+    @Test
+    fun `dado o fim da Tira com os controles à mostra, então Voltar à obra fica acima das barras de baixo`() {
+        val chapter = OpenedChapter("c2", listOf(PageImage(100, 150) { ByteArrayInputStream(ByteArray(0)) }), ChapterProgress.NEVER_OPENED) {}
+        compose.setContent {
+            ImageReader(
+                app.store, chapter, OpeningTurns(), 0, "Teto x Egen · Capítulo 2", "Capítulo 3", "test-device",
+                detectedAs(ImageMode.STRIP), {}, {},
+                chapterRows = rows, chapterName = "Capítulo 2", workTitle = "Teto x Egen",
+            )
+        }
+        compose.onRoot().performTouchInput { click(Offset(width / 2f, height / 2f)) }
+        compose.waitForIdle()
+
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+        compose.onNode(hasScrollToIndexAction()).performTouchInput { swipeUp() }
+        compose.waitForIdle()
+
+        val button = compose.onNodeWithText(text(R.string.reader_back_to_work)).fetchSemanticsNode().boundsInRoot
+        val bars = compose.onNodeWithText(text(R.string.reader_mode)).fetchSemanticsNode().boundsInRoot
+        val previous = compose.onNodeWithContentDescription(text(R.string.reader_previous_chapter)).fetchSemanticsNode().boundsInRoot
+        val barsTop = minOf(bars.top, previous.top)
+        assertTrue("Button ends at ${button.bottom}, bars start at $barsTop", button.bottom <= barsTop)
     }
 }
