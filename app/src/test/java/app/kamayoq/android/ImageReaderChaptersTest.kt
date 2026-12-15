@@ -12,8 +12,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import app.kamayoq.core.progress.ChapterProgress
+import app.kamayoq.core.progress.StripPosition
 import app.kamayoq.core.reader.ImageMode
 import java.io.ByteArrayInputStream
+import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -31,10 +33,12 @@ class ImageReaderChaptersTest {
 
     @Test
     fun `dado os controles, quando toco em Capítulos e escolho o capítulo 3, então ele é aberto sem sair do leitor`() {
-        val chapter = OpenedChapter("c2", List(3) { PageImage(100, 300) { ByteArrayInputStream(ByteArray(0)) } }, ChapterProgress.NEVER_OPENED) {}
+        // Opened at image 2 of 3, a third of the way, as its row says.
+        val atImage2 = ChapterProgress(readMark = null, position = StripPosition(1, 3, Instant.parse("2026-11-22T20:00:00Z"), "test-device"), completeReads = 0)
+        val chapter = OpenedChapter("c2", List(3) { PageImage(100, 300) { ByteArrayInputStream(ByteArray(0)) } }, atImage2) {}
         val rows = listOf(
             ReaderChapterRow("c1", "Capítulo 1", read = true, percent = null),
-            ReaderChapterRow("c2", "Capítulo 2", read = false, percent = 40),
+            ReaderChapterRow("c2", "Capítulo 2", read = false, percent = 33),
             ReaderChapterRow("c3", "Capítulo 3", read = false, percent = null),
         )
         var opened: String? = null
@@ -50,7 +54,7 @@ class ImageReaderChaptersTest {
 
         compose.onNodeWithText(app.getString(R.string.reader_chapters)).performClick()
         compose.waitForIdle()
-        compose.onNodeWithText(app.getString(R.string.reader_chapter_reading, 40)).assertExists()
+        compose.onNodeWithText(app.getString(R.string.reader_chapter_reading, 33)).assertExists()
         compose.onNodeWithText("Capítulo 3").performClick()
         compose.waitForIdle()
 
