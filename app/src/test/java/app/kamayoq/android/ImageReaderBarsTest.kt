@@ -2,6 +2,9 @@ package app.kamayoq.android
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
@@ -113,5 +116,35 @@ class ImageReaderBarsTest {
 
         compose.onNodeWithContentDescription(app.getString(R.string.reader_page_label, 4, 5)).assertIsDisplayed()
         compose.onNodeWithContentDescription(app.getString(R.string.reader_page_label, 1, 5)).assertIsNotDisplayed()
+    }
+
+    // Gemini's review of slice 6, finding 13: with the system in a right-to-left language, the bars
+    // laid out against the touch zones, which are physical.
+    @Test
+    fun `dado o sistema num idioma da direita para a esquerda, então em Páginas para a direita o capítulo anterior fica à esquerda`() {
+        compose.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                ImageReader(
+                    app.store, chapter, OpeningTurns(), 0, "Kaoru Hana wa Rin to Saku · Cap. 2", "Cap. 3", "test-device",
+                    detectedAs(ImageMode.PAGES_LEFT_TO_RIGHT), {}, {},
+                    place = ChapterPlace(2, 5), onPreviousChapter = {},
+                )
+            }
+        }
+        showControls()
+
+        val previous = compose.onNodeWithContentDescription(app.getString(R.string.reader_previous_chapter)).fetchSemanticsNode().boundsInRoot
+        val next = compose.onNodeWithContentDescription(app.getString(R.string.reader_next_chapter)).fetchSemanticsNode().boundsInRoot
+        assertTrue("Previous at ${previous.left}, next at ${next.left}", previous.left < next.left)
+    }
+
+    @Test
+    fun `dado Páginas para a esquerda, então o próximo capítulo fica à esquerda e o anterior à direita`() {
+        show(ImageMode.PAGES_RIGHT_TO_LEFT) {}
+        showControls()
+
+        val previous = compose.onNodeWithContentDescription(app.getString(R.string.reader_previous_chapter)).fetchSemanticsNode().boundsInRoot
+        val next = compose.onNodeWithContentDescription(app.getString(R.string.reader_next_chapter)).fetchSemanticsNode().boundsInRoot
+        assertTrue("Previous at ${previous.left}, next at ${next.left}", next.left < previous.left)
     }
 }
