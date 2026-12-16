@@ -1,8 +1,9 @@
 package app.kamayoq.android
 
 import android.annotation.SuppressLint
-import android.net.Uri
 import android.content.res.AssetManager
+import android.net.Uri
+import android.util.Log
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -61,6 +62,8 @@ private const val READER_PAGE = "${ReaderPolicy.ORIGIN}/reader/index.html"
 
 /** The name the page sees; the same in `errors.js` and `reader.js`. */
 private const val BRIDGE = "kamayoqBridge"
+
+private const val TAG = "Kamayoq"
 
 /**
  * The book the page may read; [token] goes in its addresses, new at each opening. [section] is the
@@ -245,19 +248,30 @@ fun WebView.goToPlace(cfi: String) {
 
 /** The chapter [index] of a split file, by the destination the app gave the page for it. */
 fun WebView.goToChapter(index: Int) {
-    require(index in 0 until ReaderContents.MAX_ITEMS)
-    postWebMessage(WebMessage("""{"type":"chapter","index":$index}"""), Uri.parse(ReaderPolicy.ORIGIN))
+    val command = PageCommands.chapter(index)
+    if (command == null) {
+        // Log instead of throwing or failing silently so an unexpected index never closes the app.
+        Log.w(TAG, "Refused chapter command out of range: index=$index")
+        return
+    }
+    postWebMessage(WebMessage(command), Uri.parse(ReaderPolicy.ORIGIN))
 }
 
 /** [value] of the way into the book, or into the chapter [chapter] of a split file. */
 fun WebView.goToFraction(value: Double, chapter: Int? = null) {
-    require(value in 0.0..1.0)
-    val place = String.format(java.util.Locale.ROOT, "%.4f", value)
-    val inChapter = chapter?.let { require(it in 0 until ReaderContents.MAX_ITEMS); ""","chapter":$it""" }.orEmpty()
-    postWebMessage(WebMessage("""{"type":"fraction","value":$place$inChapter}"""), Uri.parse(ReaderPolicy.ORIGIN))
+    val command = PageCommands.fraction(value, chapter)
+    if (command == null) {
+        Log.w(TAG, "Refused fraction command out of range: value=$value, chapter=$chapter")
+        return
+    }
+    postWebMessage(WebMessage(command), Uri.parse(ReaderPolicy.ORIGIN))
 }
 
 fun WebView.goToContents(index: Int) {
-    require(index in 0 until ReaderContents.MAX_ITEMS)
-    postWebMessage(WebMessage("""{"type":"contents","index":$index}"""), Uri.parse(ReaderPolicy.ORIGIN))
+    val command = PageCommands.contents(index)
+    if (command == null) {
+        Log.w(TAG, "Refused contents command out of range: index=$index")
+        return
+    }
+    postWebMessage(WebMessage(command), Uri.parse(ReaderPolicy.ORIGIN))
 }
