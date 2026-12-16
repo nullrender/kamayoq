@@ -67,6 +67,24 @@ object ReadingStates {
     }
 
     /**
+     * Completed, when a reader save of a chapter from [before] to [after] finishes the work:
+     * [isLast] says this is the last chapter there is and [everyChapterRead] that with it every
+     * chapter is read. Null when the state stays.
+     */
+    fun afterFinishing(
+        state: ReadingState?,
+        type: WorkType,
+        publication: Publication,
+        before: ChapterProgress,
+        after: ChapterProgress,
+        isLast: Boolean,
+        everyChapterRead: Boolean,
+    ): ReadingState? {
+        val finishedThis = after.readMark != null && (before.readMark == null || after.completeReads > before.completeReads)
+        return afterFinishing(state, type, publication, finishedLast = isLast && finishedThis, everyChapterRead = everyChapterRead)
+    }
+
+    /**
      * Whether the end block offers "Mark as Completed": only on the last chapter or volume, when
      * the work is not Completed yet and the app cannot set Completed by itself (any book, an
      * unknown publication such as a local work, or a Cancelled publication). A series still

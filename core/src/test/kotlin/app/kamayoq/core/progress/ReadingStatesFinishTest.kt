@@ -3,6 +3,7 @@ package app.kamayoq.core.progress
 import app.kamayoq.core.library.Publication
 import app.kamayoq.core.library.PublicationStatus
 import app.kamayoq.core.library.WorkType
+import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -66,5 +67,46 @@ class ReadingStatesFinishTest {
     @Test
     fun `dado tudo lido mas um evento que não terminou o último capítulo, então fica como está`() {
         assertNull(finish(finishedLast = false))
+    }
+
+    @Test
+    fun `dado Lido posto pelo app e desfeito com Voltar, quando relê o último capítulo, então continua em Lendo`() {
+        val at = Instant.parse("2026-11-20T01:00:00Z")
+        val readMark = ReadMark(at, ReadMarkSource.READ_TO_END)
+        // Undoing Completed leaves the work in Reading, while the last chapter keeps its read mark.
+        val before = ChapterProgress(readMark, StripPosition(10, 40, at, "phone-a"), completeReads = 1)
+        val after = ChapterProgress(readMark, StripPosition(40, 40, at, "phone-a"), completeReads = 2)
+
+        assertNull(
+            ReadingStates.afterFinishing(
+                state = ReadingState.READING,
+                type = WorkType.COMICS,
+                publication = completed,
+                before = before,
+                after = after,
+                isLast = true,
+                everyChapterRead = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `dado o último capítulo ainda sem marca de lido, quando chega ao fim com tudo lido, então vai para Lido`() {
+        val at = Instant.parse("2026-11-20T01:00:00Z")
+        val before = ChapterProgress(null, StripPosition(20, 40, at, "phone-a"), completeReads = 0)
+        val after = ChapterProgress(ReadMark(at, ReadMarkSource.READ_TO_END), StripPosition(40, 40, at, "phone-a"), completeReads = 1)
+
+        assertEquals(
+            ReadingState.COMPLETED,
+            ReadingStates.afterFinishing(
+                state = ReadingState.READING,
+                type = WorkType.COMICS,
+                publication = completed,
+                before = before,
+                after = after,
+                isLast = true,
+                everyChapterRead = true,
+            ),
+        )
     }
 }

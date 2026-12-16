@@ -17,17 +17,31 @@ class ReadingStatesTest {
     private val halfway = page(20)
     private val ended = page(40, reads = 1, mark = ReadMark(at, ReadMarkSource.READ_TO_END))
 
-    private fun book(basisPoints: Int, reads: Int = 0) = ChapterProgress(
-        readMark = null,
+    private fun book(basisPoints: Int, reads: Int = 0, mark: ReadMark? = null) = ChapterProgress(
+        readMark = mark,
         position = TextPosition(3, 148, "epubcfi(/6/8!/4/2/1:0)", BasisPoints.fromStored(basisPoints), at, "phone-a"),
         completeReads = reads,
     )
 
-    private fun comic(state: ReadingState?, before: ChapterProgress, after: ChapterProgress) =
-        ReadingStates.afterSave(state, WorkType.COMICS, chapter, before, after, mark = null)
+    private fun comic(state: ReadingState?, before: ChapterProgress, after: ChapterProgress, chapterId: String = chapter) =
+        ReadingStates.afterSave(state, WorkType.COMICS, chapterId, before, after, mark = null)
 
-    private fun bookSave(state: ReadingState?, from: Int, to: Int, mark: StateMark? = null) =
-        ReadingStates.afterSave(state, WorkType.BOOKS, chapter, book(from), book(to), mark)
+    private fun bookSave(
+        state: ReadingState?,
+        from: Int,
+        to: Int,
+        mark: StateMark? = null,
+        chapterId: String = chapter,
+        readMark: ReadMark? = null,
+        reads: Int = if (readMark != null) 1 else 0,
+    ) = ReadingStates.afterSave(
+        state,
+        WorkType.BOOKS,
+        chapterId,
+        book(from, reads = reads, mark = readMark),
+        book(to, reads = reads, mark = readMark),
+        mark,
+    )
 
     @Test
     fun `dado uma obra sem estado, quando um capítulo chega ao fim pela leitura, então passa a Lendo`() {
@@ -53,6 +67,19 @@ class ReadingStatesTest {
     }
 
     @Test
+    fun `dado obra em pausa com o capítulo 3 lido, quando relê o 3 até o fim, então continua em pausa`() {
+        val rereading = ended.copy(position = StripPosition(10, 40, at, "phone-a"))
+        val again = page(40, reads = 2, mark = ended.readMark)
+
+        assertNull(comic(ReadingState.ON_HOLD, rereading, again, chapterId = "chapter-3"))
+    }
+
+    @Test
+    fun `dado obra em pausa com o capítulo 3 lido, quando lê o 4 até o fim, então volta a Lendo`() {
+        assertEquals(ReadingState.READING, comic(ReadingState.ON_HOLD, halfway, ended, chapterId = "chapter-4"))
+    }
+
+    @Test
     fun `dado uma obra em Lendo, Abandonado ou Lido, quando um capítulo chega ao fim, então o estado fica`() {
         for (state in listOf(ReadingState.READING, ReadingState.DROPPED, ReadingState.COMPLETED)) {
             assertNull(comic(state, halfway, ended), "$state")
@@ -60,10 +87,11 @@ class ReadingStatesTest {
     }
 
     @Test
-    fun `dado um capítulo já lido relido até o fim, quando a obra está sem estado, então passa a Lendo`() {
+    fun `dado obra sem estado com o capítulo 2 lido, quando relê o 2, então continua sem estado`() {
+        val rereading = ended.copy(position = StripPosition(10, 40, at, "phone-a"))
         val again = page(40, reads = 2, mark = ended.readMark)
 
-        assertEquals(ReadingState.READING, comic(null, ended.copy(position = StripPosition(10, 40, at, "phone-a")), again))
+        assertNull(comic(null, rereading, again, chapterId = "chapter-2"))
     }
 
     @Test
@@ -112,6 +140,28 @@ class ReadingStatesTest {
         val mark = StateMark(chapter, BasisPoints.fromStored(5_000))
 
         assertNull(bookSave(ReadingState.ON_HOLD, from = 5_000, to = 1_000, mark = mark))
+    }
+
+    @Test
+    fun `dado livro em pausa no volume 3, quando relê o volume 1, então continua em pausa`() {
+        val mark = StateMark("volume-3", BasisPoints.fromStored(4_000))
+        val readMark = ReadMark(at, ReadMarkSource.READ_TO_END)
+
+        assertNull(bookSave(ReadingState.ON_HOLD, from = 0, to = 500, mark = mark, chapterId = "volume-1", readMark = readMark))
+    }
+
+    @Test
+    fun `dado livro de volume único pausado em 40 por cento, quando relê de 10 por cento a 30 por cento, então continua em pausa`() {
+        val mark = StateMark(chapter, BasisPoints.fromStored(4_000))
+
+        assertNull(bookSave(ReadingState.ON_HOLD, from = 1_000, to = 3_000, mark = mark))
+    }
+
+    @Test
+    fun `dado livro de volume único pausado em 40 por cento, quando passa de 40 por cento, então volta a Lendo`() {
+        val mark = StateMark(chapter, BasisPoints.fromStored(4_000))
+
+        assertEquals(ReadingState.READING, bookSave(ReadingState.ON_HOLD, from = 3_000, to = 4_100, mark = mark))
     }
 
     @Test

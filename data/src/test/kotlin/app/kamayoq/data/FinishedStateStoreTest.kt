@@ -49,7 +49,15 @@ class FinishedStateStoreTest {
     /** The chapter read to its end in the reader, at [minute] past noon. */
     private fun readToEnd(chapterId: String, minute: Int) {
         val at = Instant.parse("2026-11-20T12:%02d:00Z".format(minute))
-        store.saveProgress(chapterId, ChapterProgress(ReadMark(at, ReadMarkSource.READ_TO_END), StripPosition(20, 20, at, "phone-a"), 1))
+        val before = store.progress(chapterId)
+        store.saveProgress(
+            chapterId,
+            ChapterProgress(
+                before.readMark ?: ReadMark(at, ReadMarkSource.READ_TO_END),
+                StripPosition(20, 20, at, "phone-a"),
+                before.completeReads + 1,
+            ),
+        )
     }
 
     @Test
@@ -130,5 +138,30 @@ class FinishedStateStoreTest {
         readToEnd(last, 2)
 
         assertEquals(StoredReadingState(ReadingState.COMPLETED, null), store.readingState(work()))
+    }
+
+    @Test
+    fun `dado uma obra cujo Lido posto pelo app foi desfeito, quando o último capítulo já lido é relido até o fim, então continua em Lendo`() {
+        import(completed)
+        val (first, last) = chapterIds()
+        readToEnd(first, 1)
+        readToEnd(last, 2)
+        store.undoAutomatic(work())
+
+        readToEnd(last, 3)
+
+        assertEquals(StoredReadingState(ReadingState.READING, null), store.readingState(work()))
+    }
+
+    @Test
+    fun `dado uma obra em pausa com um capítulo já lido, quando ele é relido até o fim, então continua em pausa`() {
+        import(completed)
+        val (first, _) = chapterIds()
+        readToEnd(first, 1)
+        store.setReadingState(work(), ReadingState.ON_HOLD)
+
+        readToEnd(first, 2)
+
+        assertEquals(StoredReadingState(ReadingState.ON_HOLD, null), store.readingState(work()))
     }
 }
