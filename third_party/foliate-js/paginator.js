@@ -2792,8 +2792,10 @@ export class Paginator extends HTMLElement {
             container: this,
             spread: () => this.#viewSpread(index),
             beforeExpand: () => {
-                offsetBeforeExpand = index < this.#primaryIndex && this.#foldsStripChange()
-                    ? this.containerPosition : null
+                // Capture the scroll offset for every scrolled-mode expand so
+                // onExpand can fold in shifts from either scroll anchoring or
+                // #keepReadingPositionOnStripChange.
+                offsetBeforeExpand = this.scrolled ? this.containerPosition : null
             },
             onExpand: () => {
                 this.#layOutViewsAfter(index)
@@ -2801,7 +2803,11 @@ export class Paginator extends HTMLElement {
                 // The primary view, or one before it, reflowed: what the
                 // last relocate measured may no longer be on the page.
                 if (index <= this.#primaryIndex) this.#relocatedAt = null
-                this.#keepReadingPositionOnStripChange(index, offsetBeforeExpand)
+                const before = offsetBeforeExpand
+                offsetBeforeExpand = null
+                this.#keepReadingPositionOnStripChange(index, before)
+                if (before != null)
+                    this.#absorbScrollShift(before, this.containerPosition)
                 // An expand for another reason, a late image, can come before
                 // the iframe takes its new width: wait for the one at that width.
                 if (index === this.#primaryIndex && this.#anchorOnFrameResize
@@ -2848,6 +2854,20 @@ export class Paginator extends HTMLElement {
         if (index < this.#primaryIndex && previous != null && Math.abs(size - previous) > 0.5)
             this.containerPosition = (offsetBefore ?? this.containerPosition)
                 + (this.#vertical ? -1 : 1) * (size - previous)
+    }
+    // Keeps #visibleRangeAt and #anchoredAt aligned when a view resize,
+    // prepend or trim shifts containerPosition without moving the text on
+    // screen, so the browser's resulting scroll event is not reported as a
+    // user scroll. When the container had already moved away from the last
+    // reported position, only the shift delta is folded in so an in-progress
+    // user scroll is not swallowed.
+    #absorbScrollShift(before, after) {
+        const delta = after - before
+        if (!delta || this.#visibleRangeAt == null) return
+        const atReported = Math.abs(before - this.#visibleRangeAt) < 1
+        this.#visibleRangeAt += delta
+        if (this.#anchoredAt != null) this.#anchoredAt += delta
+        else if (atReported) this.#anchoredAt = after
     }
     // Hide off-screen pre-loaded views from the accessibility tree so
     // screen-reader swipe-next does not wander into them (which would land
@@ -5185,18 +5205,24 @@ export class Paginator extends HTMLElement {
             // before the insertion so it can be restored once the view renders.
             const isPrepend = this.scrolled && firstIndex != null && index < firstIndex
             startBefore = isPrepend ? this.#renderedStart : 0
+            const posBeforeInsert = isPrepend ? this.containerPosition : null
             const view = this.#createView(index)
-            const compensatePrepend = () => {
+            const compensatePrepend = (posBefore = null) => {
                 if (!isPrepend) return
+                const before = posBefore ?? this.containerPosition
                 const addedSize = view.element.getBoundingClientRect()[this.sideProp]
                 const correction = startBefore + addedSize - this.#renderedStart
                 if (Math.abs(correction) > 0.5)
                     this.containerPosition += (this.#vertical ? -1 : 1) * correction
+                // Fold both scroll-anchoring and manual prepend shifts into
+                // #anchoredAt so preloading a section above never reports as a
+                // user scroll.
+                this.#absorbScrollShift(before, this.containerPosition)
             }
             // The empty view is already viewport-sized. Anchor its insertion
             // before yielding to the iframe load, or the placeholder paints a
             // blank screen over the page in view until the section renders.
-            compensatePrepend()
+            compensatePrepend(posBeforeInsert)
             const afterLoad = async doc => {
                 if (doc.head) {
                     const $styleBefore = doc.createElement('style')
@@ -5405,6 +5431,14 @@ export class Paginator extends HTMLElement {
         // anchoring or #destroyView (in a vertical strip) already followed
         // the removal.
         this.containerPosition += edge() - before
+        if (this.scrolled && this.containerPosition !== position) {
+            this.#absorbScrollShift(position, this.containerPosition)
+            // #trimDistantViews runs from #detectPrimaryView before
+            // #afterScroll updates #visibleRangeAt, so anchor the trimmed
+            // offset here so the removal's own scroll event does not trigger
+            // a duplicate scroll relocate.
+            this.#anchoredAt = this.containerPosition
+        }
         // The bounds a swipe and its snap are held to were taken where the
         // last turn landed: they move with the text.
         if (!this.scrolled && this.#scrollBounds)
