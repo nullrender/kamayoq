@@ -182,16 +182,41 @@ export const splitSection = (html, count) => {
         if (!doc) full = new WeakRef(doc = parse(html))
         return doc
     }
-    const resolve = (doc, anchor) => {
+    // In the skeleton, placeholders are empty, so a CFI targeting text inside one
+    // resolves to 'after' that placeholder and lands between siblings in its parent
+    // container. Away from a chunk boundary both sides share the same chunk; on a
+    // chunk boundary (or past the last child) the skeleton cannot tell which side
+    // owns the anchor, so locate() falls back to the full document.
+    const resolve = (doc, anchor, isSkeleton = false) => {
         let target
         try { target = anchor(doc) } catch { return null }
         if (typeof target === 'number') return atFraction(target)
         const container = target?.startContainer
+        const offset = target?.startOffset
         const node = container
-            ? container.childNodes[target.startOffset] ?? container : target
+            ? container.childNodes[offset] ?? container : target
         const el = topLevel(doc, node)
         if (!el) return null
-        const chunks = chunkOf[childIndex(doc.body, el)]
+        const elIndex = childIndex(doc.body, el)
+        const chunks = chunkOf[elIndex]
+        if (isSkeleton && container && offset > 0) {
+            if (container === doc.body) {
+                const prev = container.childNodes[offset - 1]
+                const next = container.childNodes[offset]
+                if (prev?.nodeType !== 1 || next?.nodeType !== 1) return null
+                const prevChunks = chunkOf[elIndex - 1]
+                const prevChunk = Array.isArray(prevChunks) ? prevChunks.at(-1) : prevChunks
+                const nextChunk = Array.isArray(chunks) ? chunks[0] : chunks
+                if (prevChunk == null || prevChunk !== nextChunk) return null
+            } else if (container === el && Array.isArray(chunks)) {
+                const prev = container.childNodes[offset - 1]
+                const next = container.childNodes[offset]
+                if (prev?.nodeType !== 1 || next?.nodeType !== 1) return null
+                const nextIndex = childIndex(el, next)
+                if (chunks[nextIndex - 1] == null || chunks[nextIndex - 1] !== chunks[nextIndex])
+                    return null
+            }
+        }
         if (!Array.isArray(chunks)) return { chunk: chunks ?? 0 }
         // in a cut wrapper, the chunk of its element holding the target
         let child = node
@@ -201,7 +226,7 @@ export const splitSection = (html, count) => {
     }
     /** @type {(anchor: number | Function) => { chunk: number, anchor?: number }} */
     const locate = anchor => typeof anchor === 'number' ? atFraction(anchor)
-        : resolve(getSkeleton(), anchor) ?? resolve(getFull(), anchor) ?? { chunk: 0 }
+        : resolve(getSkeleton(), anchor, true) ?? resolve(getFull(), anchor) ?? { chunk: 0 }
 
     return { count, chunkOf, chunk, isEmpty, locate, fraction }
 }
