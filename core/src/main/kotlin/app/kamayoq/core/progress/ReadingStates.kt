@@ -23,7 +23,9 @@ object ReadingStates {
     /**
      * The state the work moves to by itself when [chapterId]'s progress goes from [before] to
      * [after], or null when it stays as [state]. Only a chapter or volume without a read mark
-     * before starts or resumes the work; rereading one already marked read keeps the state.
+     * before starts or resumes the work; rereading one already marked read keeps the state, except
+     * in the volume where a book was paused ([ReadingState.ON_HOLD] with [mark] on [chapterId]),
+     * which still resumes when reading moves past the mark.
      */
     fun afterSave(
         state: ReadingState?,
@@ -40,7 +42,7 @@ object ReadingStates {
             ReadingState.READING, ReadingState.DROPPED, ReadingState.COMPLETED -> return null
         }
         val advanced = if (type == WorkType.BOOKS) {
-            bookAdvanced(chapterId, before, after, mark, threshold)
+            bookAdvanced(state, chapterId, before, after, mark, threshold)
         } else {
             chapterEnded(before, after)
         }
@@ -101,15 +103,19 @@ object ReadingStates {
         (type == WorkType.BOOKS || publication.status == null || publication.status == PublicationStatus.CANCELLED)
 
     // A book is one long reading unit: a chapter's end would come too late, so it counts how far in.
-    // A volume that already had a read mark before is a reread and does not move the state.
+    // A volume that already had a read mark before is a reread and does not move the state, except
+    // when it is the volume where the book was paused (ON_HOLD with the state mark on this volume):
+    // a person pausing a reread expects reading past the pause mark to resume it.
     private fun bookAdvanced(
+        state: ReadingState?,
         chapterId: String,
         before: ChapterProgress,
         after: ChapterProgress,
         mark: StateMark?,
         threshold: Int,
     ): Boolean {
-        if (before.readMark != null) return false
+        val pausedHere = state == ReadingState.ON_HOLD && mark?.chapterId == chapterId
+        if (before.readMark != null && !pausedHere) return false
         val fraction = (after.position as? TextPosition)?.fraction?.value ?: return false
         // A mark in another volume says nothing about this one: here the reading counts from its start.
         val from = mark?.takeIf { it.chapterId == chapterId }?.fraction?.value ?: BasisPoints.START
