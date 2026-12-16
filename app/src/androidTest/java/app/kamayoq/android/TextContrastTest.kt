@@ -208,6 +208,28 @@ class TextContrastTest {
         return sample
     }
 
+    private class InheritedBoxSample(
+        val background: String,
+        val quoteText: String,
+        val quotedBoxBackground: String,
+        val quotedBoxText: String,
+        val plainBoxBackground: String,
+        val plainBoxText: String,
+    )
+
+    private fun readInheritedBoxColors(): InheritedBoxSample {
+        val answer = evaluate(
+            "(() => { const doc = document.querySelector('foliate-view').renderer.getContents()[0].doc; " +
+                "const cs = el => doc.defaultView.getComputedStyle(el); " +
+                "return [cs(doc.body).backgroundColor, cs(doc.querySelector('#quote-text')).color, " +
+                "cs(doc.querySelector('#quoted-box')).backgroundColor, cs(doc.querySelector('#quoted-box')).color, " +
+                "cs(doc.querySelector('#plain-box')).backgroundColor, cs(doc.querySelector('#plain-box')).color].join('|') })()",
+        )
+        val parts = answer.split('|')
+        assertEquals("Unexpected inherited box colors: $answer; console: $console", 6, parts.size)
+        return InheritedBoxSample(parts[0], parts[1], parts[2], parts[3], parts[4], parts[5])
+    }
+
     private fun parseRgb(css: String): Triple<Int, Int, Int> {
         val match = Regex("""rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)""").find(css)
             ?: throw AssertionError("Unexpected CSS color: $css")
@@ -375,5 +397,19 @@ class TextContrastTest {
         assertEquals("rgb(139, 0, 0)", sepia.firstLetterBackground)
         assertReadable("first-letter pseudo-element", sepia.firstLetterText, sepia.firstLetterBackground)
         assertEquals("rgb(255, 255, 255)", sepia.firstLetterText)
+    }
+
+    @Test
+    fun `dado uma caixa sem cor própria dentro de uma citação com cor própria quando abre no tema Escuro então o texto da caixa alcança contraste de pelo menos 4 e meio e a citação fora dela mantém a cor do livro`() {
+        open(PageTheme.DARK, EpubFixtures.inheritedBoxColors(), "inherited-box-colors.epub")
+        val dark = readInheritedBoxColors()
+
+        assertEquals("rgb(17, 16, 14)", dark.background)
+        assertEquals("rgb(138, 138, 138)", dark.quoteText)
+        assertReadable("quote outside box", dark.quoteText, dark.background)
+        assertEquals("rgb(51, 51, 51)", dark.plainBoxBackground)
+        assertReadable("control box outside quote", dark.plainBoxText, dark.plainBoxBackground)
+        assertEquals("rgb(51, 51, 51)", dark.quotedBoxBackground)
+        assertReadable("box inside quote", dark.quotedBoxText, dark.quotedBoxBackground)
     }
 }

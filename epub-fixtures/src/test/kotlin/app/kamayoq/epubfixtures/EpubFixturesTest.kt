@@ -42,6 +42,7 @@ class EpubFixturesTest {
             EpubFixtures.fixedColors(),
             EpubFixtures.boxedColors(),
             EpubFixtures.pseudoElementColors(),
+            EpubFixtures.inheritedBoxColors(),
             EpubFixtures.twoScreens(),
             EpubFixtures.shortSections(),
             EpubFixtures.shortLastSection(),
@@ -243,6 +244,18 @@ class EpubFixturesTest {
         assertContains(section, """id="tag"""")
         assertContains(section, """id="dropcap"""")
         assertContains(section, """id="prose"""")
+    }
+
+    @Test
+    fun `dado o livro com cor herdada na caixa, então traz citação cinza com caixa escura sem cor própria e caixa igual fora dela`() {
+        val section = entriesOf(EpubFixtures.inheritedBoxColors()).text("OEBPS/s1.xhtml")
+
+        assertContains(section, ".quote { color: #8a8a8a; }")
+        assertContains(section, ".box { background: #333; padding: 8px; }")
+        assertContains(section, """id="quote"""")
+        assertContains(section, """id="quote-text"""")
+        assertContains(section, """id="quoted-box"""")
+        assertContains(section, """id="plain-box"""")
     }
 
     @Test

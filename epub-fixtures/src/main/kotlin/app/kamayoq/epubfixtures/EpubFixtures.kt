@@ -106,6 +106,22 @@ object EpubFixtures {
     }
 
     /**
+     * EPUB 3 with a muted-color quote wrapping a dark-background box that declares no text color of
+     * its own, alongside the same box outside the quote as a control.
+     */
+    fun inheritedBoxColors(): ByteArray {
+        val section = Section(
+            "s1.xhtml",
+            "Capítulo 1",
+            """<div id="quote" class="quote"><p id="quote-text">Citação com cor própria fora da caixa.</p><div id="quoted-box" class="box">Texto na caixa dentro da citação.</div></div>""" + "\n" +
+                """<div id="plain-box" class="box">Texto na caixa fora da citação.</div>""" + "\n" +
+                paragraphs(1, 2),
+            head = """<style>.quote { color: #8a8a8a; } .box { background: #333; padding: 8px; }</style>""",
+        )
+        return epub3("Livro com cor herdada na caixa", listOf(section), listOf(TocItem(section.title, section.file)))
+    }
+
+    /**
      * EPUB 3 with a single short section of about two phone screens, so scrolled progress measured
      * at the top of the viewport stops near half the section at the bottom.
      */
