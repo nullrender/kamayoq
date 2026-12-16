@@ -1,7 +1,7 @@
 // What the page tells the app about where the reader is, run by Node in the CI.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { chapterFraction, chapterOf, contentsOf, navigationQueue, orderedSender, relocatedMessage } from '../main/assets/reader/messages.js'
+import { chapterFraction, chapterOf, contentsOf, navigationQueue, orderedSender, relocatedMessage, scrolledFraction } from '../main/assets/reader/messages.js'
 
 const detail = fraction => ({ section: { current: 2, total: 3 }, cfi: 'epubcfi(/6/6!/4/2)', fraction })
 
@@ -137,4 +137,76 @@ test('dado uma mensagem que falha ao ser feita, então as seguintes ainda saem',
     post(() => { throw new Error('quebrou') })
     await post(() => 'end')
     assert.deepEqual(sent, ['end'])
+})
+
+test('dado uma seção curta de duas telas em Rolar, quando está no topo ou rolada até o fundo, então mede o fim do que se vê', () => {
+    // At the top of a 2-screen section: half the section is already on screen (matches page 1 of 2 in Pages).
+    assert.equal(scrolledFraction({
+        fraction: 0, sectionFraction: 0, sectionStart: 0, sectionEnd: 1,
+        visibleStart: 0, visibleEnd: 700, viewSize: 1400,
+    }), 0.5)
+    // At the bottom of a 2-screen section: top is at 0.5, bottom reaches the end (1).
+    assert.equal(scrolledFraction({
+        fraction: 0.5, sectionFraction: 0.5, sectionStart: 0, sectionEnd: 1,
+        visibleStart: 700, visibleEnd: 1400, viewSize: 1400,
+    }), 1)
+    // Shorter than one screen: the whole section is already visible.
+    assert.equal(scrolledFraction({
+        fraction: 0, sectionFraction: 0, sectionStart: 0, sectionEnd: 1,
+        visibleStart: 0, visibleEnd: 700, viewSize: 500,
+    }), 1)
+})
+
+test('dado uma seção em Rolar parada a até 2 px do fundo por arredondamento, então a fração fecha em 1 e antes disso segue proporcional', () => {
+    assert.equal(scrolledFraction({
+        fraction: 699 / 1400.4, sectionFraction: 699 / 1400.4, sectionStart: 0, sectionEnd: 1,
+        visibleStart: 699, visibleEnd: 1399, viewSize: 1400.4,
+    }), 1)
+    assert.equal(scrolledFraction({
+        fraction: 0.495, sectionFraction: 0.495, sectionStart: 0, sectionEnd: 1,
+        visibleStart: 495, visibleEnd: 995, viewSize: 1000,
+    }), 0.995)
+})
+
+test('dado um livro de várias seções em Rolar, quando rola na última seção ou atravessa a fronteira entre seções, então a fração do livro acompanha o fundo da tela', () => {
+    // Last section [0.5, 1], two screens tall, scrolled to the bottom: reaches 1 of the book.
+    assert.equal(scrolledFraction({
+        fraction: 0.75, sectionFraction: 0.5, sectionStart: 0.5, sectionEnd: 1,
+        visibleStart: 700, visibleEnd: 1400, viewSize: 1400,
+    }), 1)
+    // Viewport straddling the previous section and the current one: only 250 px of this 1000 px view is visible.
+    assert.equal(scrolledFraction({
+        fraction: 0.5, sectionFraction: 0, sectionStart: 0.5, sectionEnd: 1,
+        visibleStart: -250, visibleEnd: 250, viewSize: 1000,
+    }), 0.625)
+})
+
+test('dado uma seção grande em pedaços no modo Rolar, quando chega ao fundo de um pedaço intermediário ou do último, então só o último fecha a seção em 1', () => {
+    assert.equal(scrolledFraction({
+        fraction: 0.125, sectionFraction: 0.125, sectionStart: 0, sectionEnd: 1,
+        visibleStart: 500, visibleEnd: 1000, viewSize: 1000, chunks: 4, lastChunk: false,
+    }), 0.25)
+    assert.equal(scrolledFraction({
+        fraction: 0.875, sectionFraction: 0.875, sectionStart: 0, sectionEnd: 1,
+        visibleStart: 500, visibleEnd: 1000, viewSize: 1000, chunks: 4, lastChunk: true,
+    }), 1)
+})
+
+test('dado um capítulo de romance dividido em Rolar rolado até o fundo, então chapterFraction chega a 1', () => {
+    const bookFraction = scrolledFraction({
+        fraction: 0.75, sectionFraction: 0.75, sectionStart: 0, sectionEnd: 1,
+        visibleStart: 2100, visibleEnd: 2800, viewSize: 2800,
+    })
+    assert.equal(chapterFraction(bookFraction, 0.5, 1), 1)
+})
+
+test('dado geometria ausente ou zerada em Rolar, então cai de volta na fração relatada pelo paginator', () => {
+    assert.equal(scrolledFraction({
+        fraction: 0.4, sectionFraction: 0.4, sectionStart: 0, sectionEnd: 1,
+        visibleStart: 0, visibleEnd: 700, viewSize: 0,
+    }), 0.4)
+    assert.equal(scrolledFraction({
+        fraction: 0.4, sectionFraction: 0.4, sectionStart: null, sectionEnd: 1,
+        visibleStart: 0, visibleEnd: 700, viewSize: 1400,
+    }), 0.4)
 })

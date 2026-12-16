@@ -68,6 +68,19 @@ object EpubFixtures {
     }
 
     /**
+     * EPUB 3 with a single short section of about two phone screens, so scrolled progress measured
+     * at the top of the viewport stops near half the section at the bottom.
+     */
+    fun twoScreens(): ByteArray {
+        val body = (1..7).joinToString("\n") { number ->
+            val sentence = "O faroleiro anotou a maré $number antes de acender a lâmpada do cais. "
+            "<p>" + sentence.repeat(3) + "</p>"
+        }
+        val section = Section("s1.xhtml", "Capítulo 1", body)
+        return epub3("Seção curta", listOf(section), listOf(TocItem(section.title, section.file)))
+    }
+
+    /**
      * EPUB 3 with a heading, a superscript footnote mark, an empty marker span, a hidden footnote
      * aside, and a section containing an inline image, for reflow anchor checks on non-prose pages.
      */

@@ -71,6 +71,10 @@ export const chapterFraction = (fraction, start, end) =>
         ? bounded((fraction - start) / (end - start))
         : null
 
+// In Scroll, foliate-js reports only the viewport's leading edge, so a scrolled section stops below
+// 1 at the bottom. Placeholder returning the reported fraction unchanged until the calculation lands.
+export const scrolledFraction = ({ fraction } = {}) => bounded(fraction)
+
 // Messages leave in the order they were made, even when making one has to wait. One that fails to
 // be made is left out and said in the console; the ones after it still leave.
 export const orderedSender = send => {

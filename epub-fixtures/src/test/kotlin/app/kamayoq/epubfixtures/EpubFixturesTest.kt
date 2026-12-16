@@ -35,6 +35,7 @@ class EpubFixturesTest {
             EpubFixtures.short(),
             EpubFixtures.styled(),
             EpubFixtures.fixedColors(),
+            EpubFixtures.twoScreens(),
             EpubFixtures.illustrated(),
             EpubFixtures.compiled(),
             EpubFixtures.epub2WithNcx(),
