@@ -189,6 +189,45 @@ internal fun FloatingBar(modifier: Modifier, content: @Composable androidx.compo
 }
 
 /**
+ * Non-blocking notice floating over the text reader (for example, a chapter that could not be
+ * opened while the book stays usable). Uses the palette's inverted colors so it keeps measured
+ * contrast even when the reader is shown without [KamayoqTheme].
+ */
+@Composable
+internal fun TextReaderNotice(
+    text: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalPalette.current
+    Surface(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = palette.text,
+        contentColor = palette.background,
+        shadowElevation = 4.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text,
+                modifier = Modifier.weight(1f).padding(vertical = 8.dp).announced(),
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.background,
+            )
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+            ) {
+                Text(stringResource(R.string.moved_close), color = palette.background)
+            }
+        }
+    }
+}
+
+/**
  * The line at the foot of the page, in the page's own colors: the place, and with [FooterContent.ALL]
  * the battery and the time, which full screen hides (his choice of 07/10/2026).
  */

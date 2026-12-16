@@ -1,30 +1,38 @@
 // Moves the bars and the Go to sheet ask for (slice 5).
 
-// Steps from index [at] in direction [step], skipping entries that share [sameHref] so chapter
-// buttons do not stall on consecutive duplicate TOC destinations (e.g. a part and its first
-// chapter pointing to the same file).
-const stepPastSame = (contents, at, step, sameHref) => {
+// Steps from index [at] in direction [step], skipping entries that share [sameHref] (so chapter
+// buttons do not stall on consecutive duplicate TOC destinations, e.g. a part and its first
+// chapter pointing to the same file) and entries rejected by [skip] (e.g. unreadable sections).
+const stepPast = (contents, at, step, sameHref, skip) => {
     let to = at + step
-    while (to >= 0 && to < contents.length && contents[to].href === sameHref) to += step
+    while (to >= 0 && to < contents.length && (contents[to].href === sameHref || skip(contents[to]))) to += step
     return to >= 0 && to < contents.length ? to : null
 }
 
 /**
  * The item of [contents] [by] steps from [current] (a TOC item, a contents entry, a destination
  * href, or null/undefined before the first item), for a book's previous and next chapter. Skips
- * consecutive items with the same destination, places destination-less group headings by TOC
- * order, and returns null at either end or when [current] cannot be placed.
+ * consecutive items with the same destination and any entry for which [skip] returns true, places
+ * destination-less group headings by TOC order, and returns null at either end or when [current]
+ * cannot be placed.
  */
-export const neighbourOf = (contents, current, by) => {
+export const neighbourOf = (contents, current, by, skip = null) => {
     if (!Array.isArray(contents) || contents.length === 0) return null
     const step = by > 0 ? 1 : by < 0 ? -1 : 0
     if (step === 0) return null
-    // Before the first item, the next chapter is the first one.
-    if (current == null) return step > 0 ? 0 : null
+    const isSkipped = typeof skip === 'function' ? skip : () => false
+    // Before the first item, the next chapter is the first readable one.
+    if (current == null) {
+        if (step < 0) return null
+        for (let i = 0; i < contents.length; i++) {
+            if (!isSkipped(contents[i])) return i
+        }
+        return null
+    }
     if (typeof current === 'string') {
         if (!current) return null
         const at = contents.findIndex(item => item.href === current)
-        return at < 0 ? null : stepPastSame(contents, at, step, current)
+        return at < 0 ? null : stepPast(contents, at, step, current, isSkipped)
     }
     if (typeof current !== 'object') return null
 
@@ -39,7 +47,7 @@ export const neighbourOf = (contents, current, by) => {
     if (at < 0 && href !== null && (tocId === null || !contents.some(item => Number.isInteger(item.tocId)))) {
         at = contents.findIndex(item => item.href === href)
     }
-    if (at >= 0) return stepPastSame(contents, at, step, contents[at].href)
+    if (at >= 0) return stepPast(contents, at, step, contents[at].href, isSkipped)
     if (tocId === null) return null
 
     // A destination-less group heading is absent from contents, so step by its preorder TOC id
@@ -47,13 +55,13 @@ export const neighbourOf = (contents, current, by) => {
     if (step > 0) {
         for (let i = 0; i < contents.length; i++) {
             const item = contents[i]
-            if (Number.isInteger(item.tocId) && item.tocId > tocId && (href === null || item.href !== href)) return i
+            if (Number.isInteger(item.tocId) && item.tocId > tocId && (href === null || item.href !== href) && !isSkipped(item)) return i
         }
         return null
     }
     for (let i = contents.length - 1; i >= 0; i--) {
         const item = contents[i]
-        if (Number.isInteger(item.tocId) && item.tocId < tocId && (href === null || item.href !== href)) return i
+        if (Number.isInteger(item.tocId) && item.tocId < tocId && (href === null || item.href !== href) && !isSkipped(item)) return i
     }
     return null
 }

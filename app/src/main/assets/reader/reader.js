@@ -14,6 +14,7 @@ const post = orderedSender(send)
 const view = document.createElement('foliate-view')
 document.body.append(view)
 let contents = []
+let failedSections = new Set()
 const navigate = navigationQueue()
 // A split file's chapters, for the bars' chapter moves and Go to inside a chapter.
 let chapterKeys = []
@@ -69,6 +70,7 @@ const open = async token => {
     currentItem = tocLocator(contents)
     // Each section the book's own way first: alignment and indent leave its centered lines alone.
     view.renderer.addEventListener('load', ({ detail }) => {
+        if (Number.isInteger(detail?.index)) failedSections.delete(detail.index)
         const doc = detail.doc
         markAligned(doc)
         applyReadableColors(doc, currentLook)
@@ -119,11 +121,13 @@ const open = async token => {
         const message = relocatedMessage(location, detail.reason, markerOf(location?.range))
         post(async () => inChapter ? { ...message, ...await inChapter(location) } : message)
     })
+    failedSections = new Set()
     let openingFailed = false
     // A requested section that cannot be read must reach the app instead of stalling silently;
     // preloaded adjacent sections fail quietly inside the paginator and do not dispatch this event.
-    view.renderer.addEventListener('load-error', () => {
+    view.renderer.addEventListener('load-error', ({ detail }) => {
         openingFailed = true
+        if (Number.isInteger(detail?.index)) failedSections.add(detail.index)
         post(() => ({ type: 'failed', code: 'section-failed' }))
     })
     // Before the restore: changing the flow of an open book lands on another place.
@@ -436,7 +440,11 @@ addEventListener('message', event => {
         navigate(async () => {
             const current = await currentItem(view.lastLocation)
             if (current === undefined) return
-            const to = neighbourOf(contents, current, command.by)
+            const isFailed = failedSections.size === 0 ? null : item => {
+                const resolved = view.resolveNavigation(item.href)
+                return resolved != null && failedSections.has(resolved.index)
+            }
+            const to = neighbourOf(contents, current, command.by, isFailed)
             if (to !== null) await view.goTo(contents[to].href)
         })
         return

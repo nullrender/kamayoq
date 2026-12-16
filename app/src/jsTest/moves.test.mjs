@@ -84,6 +84,24 @@ test('dado um título de grupo sem destino nas pontas ou sem posição no sumár
     assert.equal(neighbourOf(grouped, 'missing.xhtml', 1), null)
 })
 
+test('dado capítulos ilegíveis no meio do sumário, quando peço próximo ou anterior, então pula os ilegíveis até o seguinte legível', () => {
+    const failed = item => item.href.startsWith('s2.xhtml')
+    assert.equal(neighbourOf(contents, 's1.xhtml', 1, failed), 3)
+    assert.equal(neighbourOf(contents, 's3.xhtml', -1, failed), 0)
+    // When every remaining item in that direction failed, stepping stops cleanly.
+    const tailFailed = item => item.href !== 's1.xhtml'
+    assert.equal(neighbourOf(contents, 's1.xhtml', 1, tailFailed), null)
+    // Before the first item or on a destination-less group, failed targets are skipped too.
+    const grouped = [
+        { index: 0, tocId: 1, href: 's1.xhtml', depth: 1 },
+        { index: 1, tocId: 2, href: 's2.xhtml', depth: 1 },
+        { index: 2, tocId: 3, href: 's3.xhtml', depth: 0 },
+    ]
+    assert.equal(neighbourOf(grouped, null, 1, item => item.href === 's1.xhtml'), 1)
+    assert.equal(neighbourOf(grouped, { id: 0, href: null }, 1, item => item.href === 's1.xhtml'), 1)
+    assert.equal(neighbourOf(grouped, { id: 4, href: null }, -1, item => item.href === 's3.xhtml'), 1)
+})
+
 test('dado uma seção em pedaços no último capítulo do primeiro pedaço, então o item atual é esse capítulo e não o último da seção', () => {
     const book = [
         { index: 0, tocId: 0, href: 's1.xhtml#cap-1', depth: 0 },

@@ -8,7 +8,6 @@ import android.view.ViewGroup
 import android.view.accessibility.AccessibilityManager
 import android.webkit.WebView
 import android.widget.Toast
-import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -59,6 +58,7 @@ import app.kamayoq.core.library.WorkType
 import app.kamayoq.core.progress.ChapterProgress
 import app.kamayoq.core.reader.EpubArchive
 import app.kamayoq.core.reader.ReaderEngine
+import app.kamayoq.core.reader.ReaderFailure
 import app.kamayoq.core.reader.ReaderContentsItem
 import app.kamayoq.core.reader.ReaderChapters
 import app.kamayoq.core.reader.ReaderFlow
@@ -162,6 +162,8 @@ fun TextReader(
             ReaderEngine.supports(WebViewCompat.getCurrentWebViewPackage(context)?.versionName)
     }
     var problem by remember(archive) { mutableStateOf(if (supported) null else R.string.reader_webview_old) }
+    // Counted instead of boolean so repeated section failures re-enter composition and announce again.
+    var sectionFailure by remember(archive) { mutableIntStateOf(0) }
     var leaving by remember(archive) { mutableStateOf<String?>(null) }
     val crashes = remember(archive) { RendererCrashes() }
     // A dead renderer leaves a WebView that cannot be used again: a new number makes a new one.
@@ -245,6 +247,7 @@ fun TextReader(
                         WebView(viewContext).apply {
                             webView = this
                             ready = false
+                            sectionFailure = 0
                             // AndroidView leaves a view in wrap-content height, and a WebView in that
                             // mode gives the page a viewport of height 0: the book became a white strip.
                             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -278,11 +281,14 @@ fun TextReader(
                                     is PageMessage.Relocated -> {
                                         progress = progressOf(message, type, chapterOf)
                                         message.chapter?.let { fileChapter = it }
-                                        if (ready) session.relocated(message, Instant.now())?.let { place ->
-                                            atEnd = false
-                                            cfi = place.cfi
-                                            section = place.section
-                                            marker = null
+                                        if (ready) {
+                                            if (message.reason.byPerson) sectionFailure = 0
+                                            session.relocated(message, Instant.now())?.let { place ->
+                                                atEnd = false
+                                                cfi = place.cfi
+                                                section = place.section
+                                                marker = null
+                                            }
                                         }
                                     }
                                     is PageMessage.Tap -> if (ready) {
@@ -300,10 +306,15 @@ fun TextReader(
                                     }
                                     is PageMessage.Hyphenation -> hyphenates = message.available
                                     PageMessage.End -> if (ready) {
+                                        sectionFailure = 0
                                         atEnd = true
                                         session.ended(Instant.now())
                                     }
-                                    is PageMessage.Failed -> problem = failureText(message.code)
+                                    is PageMessage.Failed -> when (ReaderFailure.classify(message.code, restored = ready)) {
+                                        ReaderFailure.FixedLayout -> problem = R.string.reader_fixed_layout
+                                        ReaderFailure.Fatal -> problem = R.string.reader_failed
+                                        ReaderFailure.SectionNotice -> sectionFailure++
+                                    }
                                     is PageMessage.Link ->
                                         (ReaderLink.classify(message.href) as? ReaderLink.AskFirst)?.let { leaving = it.url }
                                     else -> Unit
@@ -318,6 +329,7 @@ fun TextReader(
                         if (webView === it) {
                             webView = null
                             ready = false
+                            sectionFailure = 0
                         }
                         it.destroy()
                     },
@@ -333,18 +345,27 @@ fun TextReader(
     if ((controlsShown || problem != null) && !hintShowing) {
         TextReaderTopBar(title, progress, onBack, Modifier.align(Alignment.TopCenter).statusBarsPadding())
     }
-    if (controlsShown && problem == null && !panelOpen && !hintShowing) {
-        TextReaderBottomBar(
-            enabled = ready,
-            contentsLabel = stringResource(if (type == WorkType.NOVELS) R.string.reader_chapters else R.string.reader_contents),
-            progress = progress,
-            onPreviousChapter = chapterMove(type, contents, session, fileChapter, -1, webView, onPreviousChapter),
-            onContents = { if (chapterRows != null) chaptersOpen = true else contentsOpen = true },
-            onNextChapter = chapterMove(type, contents, session, fileChapter, +1, webView, onNextChapter),
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding(),
-            onProgress = { goToOpen = true },
-            end = { if (onSettings != null) SettingsButton(enabled = ready) { panelOpen = true } },
-        )
+    Column(modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) {
+        if (sectionFailure > 0 && problem == null && !hintShowing) {
+            key(sectionFailure) {
+                TextReaderNotice(
+                    text = stringResource(R.string.reader_section_failed),
+                    onDismiss = { sectionFailure = 0 },
+                )
+            }
+        }
+        if (controlsShown && problem == null && !panelOpen && !hintShowing) {
+            TextReaderBottomBar(
+                enabled = ready,
+                contentsLabel = stringResource(if (type == WorkType.NOVELS) R.string.reader_chapters else R.string.reader_contents),
+                progress = progress,
+                onPreviousChapter = chapterMove(type, contents, session, fileChapter, -1, webView, onPreviousChapter),
+                onContents = { if (chapterRows != null) chaptersOpen = true else contentsOpen = true },
+                onNextChapter = chapterMove(type, contents, session, fileChapter, +1, webView, onNextChapter),
+                onProgress = { goToOpen = true },
+                end = { if (onSettings != null) SettingsButton(enabled = ready) { panelOpen = true } },
+            )
+        }
     }
     // Over the bars too: the hint is read before anything else is touched.
     if (hintShowing) {
@@ -376,7 +397,10 @@ fun TextReader(
     }
 
     // A new mode opens the book again: the end block of the old page does not stay over the new one.
-    LaunchedEffect(flow) { atEnd = false }
+    LaunchedEffect(flow) {
+        atEnd = false
+        sectionFailure = 0
+    }
 
     // A new look with the page open goes by command: reopening would cost the place on screen.
     LaunchedEffect(shown, ready) {
@@ -567,7 +591,3 @@ private fun touchExplorationEnabled(): Boolean {
     }
     return enabled
 }
-
-@StringRes
-private fun failureText(code: String): Int =
-    if (code == "fixed-layout") R.string.reader_fixed_layout else R.string.reader_failed

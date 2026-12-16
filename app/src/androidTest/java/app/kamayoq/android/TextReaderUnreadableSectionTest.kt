@@ -14,12 +14,14 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.kamayoq.core.progress.BasisPoints
 import app.kamayoq.core.progress.TextPosition
 import app.kamayoq.core.reader.EpubArchive
 import app.kamayoq.core.reader.ReaderMessage
 import app.kamayoq.core.reader.TextReading
 import app.kamayoq.epubfixtures.EpubFixtures
 import java.io.File
+import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
@@ -27,14 +29,16 @@ import java.util.concurrent.TimeUnit
 import org.json.JSONTokener
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-// A spine section that cannot be read must surface a clear reader failure instead of leaving the
-// screen blank or stuck on the previous page, while other chapters of the book stay readable.
+// A spine section that cannot be read after opening must surface a non-blocking notice while
+// keeping the previous page usable and letting Next chapter step past it; an unreadable initial
+// section before restore still surfaces the fatal reader error.
 @RunWith(AndroidJUnit4::class)
 class TextReaderUnreadableSectionTest {
     @get:Rule
@@ -45,7 +49,11 @@ class TextReaderUnreadableSectionTest {
     private val messages = LinkedBlockingQueue<ReaderMessage>()
     private val seen = CopyOnWriteArrayList<ReaderMessage>()
 
-    private fun openBook(epub: ByteArray, fileName: String = "unreadable-section.epub") {
+    private fun mountBook(
+        epub: ByteArray,
+        fileName: String = "unreadable-section.epub",
+        saved: TextPosition? = null,
+    ) {
         messages.clear()
         seen.clear()
         val written = File(compose.activity.cacheDir, fileName).apply {
@@ -58,7 +66,7 @@ class TextReaderUnreadableSectionTest {
             TextReader(
                 opened,
                 "Capítulo ilegível",
-                TextReading(saved = null as TextPosition?, "emulator"),
+                TextReading(saved = saved, "emulator"),
                 onSave = {},
                 onBack = {},
                 onMessage = { message ->
@@ -67,6 +75,10 @@ class TextReaderUnreadableSectionTest {
                 },
             )
         }
+    }
+
+    private fun openBook(epub: ByteArray, fileName: String = "unreadable-section.epub") {
+        mountBook(epub, fileName)
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60)
         while (System.nanoTime() < deadline) {
             when (val message = messages.poll(1, TimeUnit.SECONDS)) {
@@ -123,7 +135,7 @@ class TextReaderUnreadableSectionTest {
     }
 
     @Test
-    fun `dado um livro com capítulo ilegível quando abro esse capítulo pelo sumário então o erro do leitor chega e aparece na tela`() {
+    fun `dado um livro com capítulo ilegível quando abro esse capítulo pelo sumário então o aviso aparece e a leitura continua`() {
         openBook(EpubFixtures.unreadableSection())
         messages.clear()
 
@@ -135,11 +147,53 @@ class TextReaderUnreadableSectionTest {
             ReaderMessage.Failed("section-failed"),
             failed,
         )
-        val errorText = compose.activity.getString(R.string.reader_failed)
+        val noticeText = compose.activity.getString(R.string.reader_section_failed)
+        val fatalText = compose.activity.getString(R.string.reader_failed)
         compose.waitUntil(10_000) {
-            compose.onAllNodesWithText(errorText).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText(noticeText).fetchSemanticsNodes().isNotEmpty() ||
+                compose.onAllNodesWithText(fatalText).fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithText(errorText).assertExists()
+        compose.onNodeWithText(fatalText).assertDoesNotExist()
+        compose.onNodeWithText(noticeText).assertExists()
+
+        val noticeNode = compose.onNodeWithText(noticeText).fetchSemanticsNode()
+        val liveRegion = generateSequence(noticeNode) { it.parent }
+            .mapNotNull { it.config.getOrNull(SemanticsProperties.LiveRegion) }
+            .firstOrNull()
+        assertNotNull("Expected TalkBack live region on non-blocking notice", liveRegion)
+
+        val keptText = visibleText()
+        assertTrue("Expected previous section to remain on screen, got: ${keptText.take(200)}", "Seção 1" in keptText)
+    }
+
+    @Test
+    fun `dado um livro cujo capítulo inicial é ilegível quando abre então a tela de erro aparece`() {
+        val unreadableStart = TextPosition(
+            section = 1,
+            sections = 3,
+            cfi = "epubcfi(/6/4!/4/2)",
+            fraction = BasisPoints.fromStored(0),
+            at = Instant.EPOCH,
+            device = "emulator",
+        )
+        mountBook(EpubFixtures.unreadableSection(), "unreadable-opening.epub", saved = unreadableStart)
+
+        val failed = awaitMessage(seconds = 60) { it is ReaderMessage.Failed }
+        assertEquals(
+            "Expected section-failed message before restore; messages seen: $seen",
+            ReaderMessage.Failed("section-failed"),
+            failed,
+        )
+        assertFalse("Expected no restored message when opening section failed; messages seen: $seen", ReaderMessage.Restored in seen)
+
+        val fatalText = compose.activity.getString(R.string.reader_failed)
+        val noticeText = compose.activity.getString(R.string.reader_section_failed)
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText(fatalText).fetchSemanticsNodes().isNotEmpty() ||
+                compose.onAllNodesWithText(noticeText).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(fatalText).assertExists()
+        compose.onNodeWithText(noticeText).assertDoesNotExist()
     }
 
     @Test

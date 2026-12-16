@@ -27,6 +27,7 @@ import app.kamayoq.core.reader.FooterContent
 import app.kamayoq.core.reader.PageTheme
 import app.kamayoq.core.reader.PageThemes
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -190,5 +191,25 @@ class TextReaderChromeTest {
         val place = compose.onNodeWithText(context.getString(R.string.reader_chapter_of, 928, 1430), useUnmergedTree = true).getUnclippedBoundsInRoot()
         assertTrue("the place runs into the share: ${place.right} > ${inChapter.left}", place.right <= inChapter.left)
         assertTrue("the share leaves the bar: ${inChapter.right} > ${bar.right}", inChapter.right <= bar.right)
+    }
+
+    @Test
+    fun `dado um aviso no leitor de texto, quando aparece, então anuncia ao TalkBack e fechar tem alvo de 48 dp`() {
+        var dismissed = 0
+        val message = context.getString(R.string.reader_section_failed)
+        compose.setContent {
+            KamayoqTheme {
+                TextReaderNotice(text = message, onDismiss = { dismissed++ })
+            }
+        }
+
+        val notice = compose.onNodeWithText(message)
+        notice.assertExists()
+        assertNotNull(notice.fetchSemanticsNode().config.getOrNull(SemanticsProperties.LiveRegion))
+        compose.onNodeWithText(context.getString(R.string.moved_close))
+            .assertHeightIsAtLeast(48.dp)
+            .assertWidthIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(1, dismissed)
     }
 }
