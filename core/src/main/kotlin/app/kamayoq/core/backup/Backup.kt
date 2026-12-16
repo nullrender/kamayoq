@@ -2,6 +2,7 @@ package app.kamayoq.core.backup
 
 import app.kamayoq.core.library.ChapterFormat
 import app.kamayoq.core.library.ComicsSubtype
+import app.kamayoq.core.library.FolderEntry
 import app.kamayoq.core.library.UnitKind
 import app.kamayoq.core.library.WorkType
 import app.kamayoq.core.progress.BasisPoints
@@ -256,6 +257,13 @@ object BackupFormat {
 
     /** `kamayoq_<yyyy-mm-dd_hh-mm>.json`, in the person's time. */
     fun fileName(at: Instant, zone: ZoneId): String = "kamayoq_${fileTime.format(at.atZone(zone))}.json"
+
+    /**
+     * The date of the newest Kamayoq backup file among [entries] (the children of `Backups`),
+     * read from the names written by [fileName] (including provider suffixes such as ` (1)`).
+     * Folders and unrelated files are ignored. Null when none is present.
+     */
+    fun latestBackup(entries: List<FolderEntry>, zone: ZoneId): Instant? = null
 }
 
 // The file's own shape, apart from the app's types, so a change in the app never changes the file

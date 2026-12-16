@@ -16,6 +16,7 @@ import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
 import java.io.IOException
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -355,5 +356,63 @@ class KavitaAccessTest {
         val answer = sync.connect("https://b.example", "key-of-b-5678")
         assertEquals(KavitaConnection.Connected("0.9.1.4", accountId = 1), answer)
         assertEquals("https://b.example", app.store.kavitaServer()?.address)
+    }
+
+    @Test
+    fun `dado uma sincronização concluída com o Kavita, então a hora da última sincronização fica guardada entre instâncias`() {
+        val syncedAt = Instant.parse("2026-12-16T15:00:00Z")
+        val access = KavitaAccess(app, connected) { secret }
+        val client = object : KavitaClient() {
+            override fun libraries(address: String, key: String): List<RemoteLibrary> = emptyList()
+        }
+        val sync = KavitaSync(app.store, access, File(app.cacheDir, "kavita"), client, now = { syncedAt })
+        sync.connect("https://a.example", "key-of-a-1234")
+
+        sync.importNow()
+
+        assertEquals(syncedAt, sync.lastSyncAt())
+        val recreated = KavitaAccess(app, connected) { secret }
+        assertEquals(syncedAt, recreated.lastSyncAt())
+    }
+
+    @Test
+    fun `dado uma sincronização que falha, então a hora da última sincronização não muda`() {
+        var now = Instant.parse("2026-12-16T15:00:00Z")
+        var failing = false
+        val access = KavitaAccess(app, connected) { secret }
+        val client = object : KavitaClient() {
+            override fun libraries(address: String, key: String): List<RemoteLibrary> {
+                if (failing) throw IOException("Offline")
+                return emptyList()
+            }
+        }
+        val sync = KavitaSync(app.store, access, File(app.cacheDir, "kavita"), client, now = { now })
+        sync.connect("https://a.example", "key-of-a-1234")
+
+        sync.importNow()
+        assertEquals(Instant.parse("2026-12-16T15:00:00Z"), sync.lastSyncAt())
+
+        failing = true
+        now = Instant.parse("2026-12-16T18:00:00Z")
+        assertThrows(IOException::class.java) { sync.importNow() }
+        assertEquals(Instant.parse("2026-12-16T15:00:00Z"), sync.lastSyncAt())
+    }
+
+    @Test
+    fun `dado o Kavita desconectado, então a hora da última sincronização é apagada`() {
+        val syncedAt = Instant.parse("2026-12-16T15:00:00Z")
+        val access = KavitaAccess(app, connected) { secret }
+        val client = object : KavitaClient() {
+            override fun libraries(address: String, key: String): List<RemoteLibrary> = emptyList()
+        }
+        val sync = KavitaSync(app.store, access, File(app.cacheDir, "kavita"), client, now = { syncedAt })
+        sync.connect("https://a.example", "key-of-a-1234")
+        sync.importNow()
+        assertEquals(syncedAt, sync.lastSyncAt())
+
+        sync.disconnect(deleteWorks = false)
+
+        assertNull(sync.lastSyncAt())
+        assertNull(access.lastSyncAt())
     }
 }

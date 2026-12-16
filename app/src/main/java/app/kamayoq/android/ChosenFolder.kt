@@ -67,7 +67,7 @@ open class ChosenFolder(private val context: Context) {
     fun rootId(tree: Uri): String = DocumentsContract.getTreeDocumentId(tree)
 
     /** The base folder's name as the person sees it, such as `Kamayoq`. */
-    fun name(tree: Uri): String {
+    open fun name(tree: Uri): String {
         val base = DocumentsContract.buildDocumentUriUsingTree(tree, rootId(tree))
         return resolver.query(base, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
@@ -91,6 +91,12 @@ open class ChosenFolder(private val context: Context) {
             ?: error("The folder provider could not create ${subfolder.folderName}")
         return DocumentsContract.getDocumentId(created)
     }
+
+    /**
+     * The entries inside the `Backups` subfolder of [tree], or empty when `Backups` does not exist
+     * yet. Never creates the folder.
+     */
+    open fun backupEntries(tree: Uri): List<FolderEntry> = emptyList()
 
     /** One query for all the children of a folder, with every column the scan needs. */
     open fun children(tree: Uri, folderId: String): List<FolderEntry> {

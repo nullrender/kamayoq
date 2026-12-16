@@ -516,4 +516,14 @@
     <string name="kavita_disconnect_cancel">Cancel</string>
     <string name="kavita_disconnected_kept">Kavita disconnected. Its works and downloaded chapters stayed on this device.</string>
     <string name="kavita_disconnected_deleted">Kavita disconnected. Its works and downloaded chapters were deleted from this device.</string>
+    <!-- Current value shown as the supporting line under each Settings item (slice 7, item 3). -->
+    <string name="settings_folder_none">No folder chosen</string>
+    <string name="settings_kavita_connected_synced">%1$s · last synced %2$s</string>
+    <string name="settings_kavita_disconnected">Not connected</string>
+    <plurals name="settings_kavita_disconnected_kept">
+        <item quantity="one">Not connected · %d kept work</item>
+        <item quantity="other">Not connected · %d kept works</item>
+    </plurals>
+    <string name="settings_backup_last">Last backup: %1$s</string>
+    <string name="settings_backup_none">No backup yet</string>
 </resources>

@@ -39,6 +39,7 @@ class KavitaSync(
     private val client: KavitaClient = KavitaClient(),
     covers: WorkCovers? = null,
     downloadFolder: File? = null,
+    private val now: () -> Instant = Instant::now,
 ) : KavitaLibraryChoice {
     private val import = KavitaImport(client, store, covers)
     private val files = KavitaChapterFiles(client, chapterFolder, downloadFolder)
@@ -65,6 +66,9 @@ class KavitaSync(
 
     /** Raised each time the works or positions change, so open screens read them again. */
     val changes = MutableStateFlow(0)
+
+    /** When this device last completed a sync with Kavita, or null when none succeeded yet. */
+    fun lastSyncAt(): Instant? = access.lastSyncAt()
 
     /**
      * A key not kept changes nothing: the stored address must keep matching the stored key, or the

@@ -40,6 +40,16 @@ import app.kamayoq.data.BackupResult
 import app.kamayoq.data.HomeContent
 import app.kamayoq.data.StoredChapter
 import app.kamayoq.data.kavita.KavitaDisconnectSummary
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+
+/** Formats a backup date the same way the restore confirmation does, in the person's locale. */
+internal fun backupDateText(at: Instant, zone: ZoneId = ZoneId.systemDefault()): String =
+    DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
+        .withZone(zone)
+        .format(at)
 
 /** Outcome of disconnecting Kavita, kept across rotation for the result notice in Settings. */
 internal enum class KavitaDisconnected { KEPT, DELETED }
@@ -67,6 +77,15 @@ internal fun SettingsScreen(
     onDeleteWorksChange: (Boolean) -> Unit = {},
     onConfirmDisconnectKavita: () -> Unit = {},
     onDismissDisconnectKavita: () -> Unit = {},
+    folderName: String? = null,
+    folderAccessLost: Boolean = false,
+    folderAccessRefused: Boolean = false,
+    kavitaAddress: String? = null,
+    kavitaLastSyncAt: Instant? = null,
+    kavitaKeptWorks: Int = 0,
+    lastBackupAt: Instant? = null,
+    now: Instant = Instant.now(),
+    zone: ZoneId = ZoneId.systemDefault(),
 ) {
     disconnectSummary?.let { summary ->
         KavitaDisconnectDialog(

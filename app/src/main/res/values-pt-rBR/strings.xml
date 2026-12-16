@@ -444,4 +444,13 @@
     <string name="kavita_disconnect_cancel">Cancelar</string>
     <string name="kavita_disconnected_kept">Kavita desconectado. As obras e capítulos baixados ficaram neste aparelho.</string>
     <string name="kavita_disconnected_deleted">Kavita desconectado. As obras e capítulos baixados saíram deste aparelho.</string>
+    <string name="settings_folder_none">Nenhuma pasta escolhida</string>
+    <string name="settings_kavita_connected_synced">%1$s · última sincronização %2$s</string>
+    <string name="settings_kavita_disconnected">Não conectado</string>
+    <plurals name="settings_kavita_disconnected_kept">
+        <item quantity="one">Não conectado · %d obra mantida</item>
+        <item quantity="other">Não conectado · %d obras mantidas</item>
+    </plurals>
+    <string name="settings_backup_last">Último backup: %1$s</string>
+    <string name="settings_backup_none">Nenhum backup ainda</string>
 </resources>

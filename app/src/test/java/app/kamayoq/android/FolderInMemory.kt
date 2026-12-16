@@ -33,14 +33,25 @@ class FolderInMemory(context: Context, var titles: List<String>) : ChosenFolder(
     /** More chapter files after `Cap. 1.cbz`, by the title of a work in `Comics`. */
     var moreChapters: Map<String, List<String>> = emptyMap()
 
+    /** Backup files inside `Backups`, none unless a test adds them. */
+    var backupFiles: List<FolderEntry> = emptyList()
+
+    /** The base folder's display name, as Android's picker shows it. */
+    var displayName: String = "Kamayoq"
+
+    /** False when Android no longer lets the app read the saved folder. */
+    var readable: Boolean = true
+
     /** False when no folder was chosen yet. */
     var chosen = true
 
     override fun saved(): Uri? = tree.takeIf { chosen }
 
-    override fun canRead(tree: Uri) = true
+    override fun canRead(tree: Uri) = readable
 
     override fun canWrite(tree: Uri) = !readOnlyWithoutLibrary
+
+    override fun name(tree: Uri): String = displayName
 
     override fun subfolderId(tree: Uri, subfolder: BaseSubfolder): String {
         check(!readOnlyWithoutLibrary) { "The folder provider could not create ${subfolder.folderName}" }
@@ -51,7 +62,11 @@ class FolderInMemory(context: Context, var titles: List<String>) : ChosenFolder(
         if (failing) beforeFailing()
         check(!failing) { "The folder stopped answering" }
         return when (folderId) {
-            rootId(tree) -> emptyList()
+            rootId(tree) -> listOfNotNull(
+                FolderEntry("backups", BaseSubfolder.BACKUPS.folderName, isFolder = true, size = 0, modified = 1)
+                    .takeIf { backupFiles.isNotEmpty() },
+            )
+            "backups" -> backupFiles
             "library" -> listOf(FolderEntry("comics", "Comics", isFolder = true, size = 0, modified = 1)) +
                 listOfNotNull(FolderEntry("books", "Books", isFolder = true, size = 0, modified = 1).takeIf { books.isNotEmpty() }) +
                 listOfNotNull(FolderEntry("novels", "Novels", isFolder = true, size = 0, modified = 1).takeIf { novels.isNotEmpty() })

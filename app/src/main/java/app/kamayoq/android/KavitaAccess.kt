@@ -15,6 +15,7 @@ import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.KeyStore
 import java.security.ProviderException
+import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -143,6 +144,12 @@ class KavitaAccess(
     /** By id; empty when nothing was marked yet. */
     fun rememberedLibraries(): Map<Int, String> = preferences.getStringSet(LIBRARIES, emptySet()).orEmpty()
         .associate { it.substringBefore(':').toInt() to it.substringAfter(':') }
+
+    /** When this device last completed a sync with Kavita, or null when none succeeded yet. */
+    fun lastSyncAt(): Instant? = null
+
+    /** Remembers when a sync with Kavita completed on this device. */
+    fun recordSync(at: Instant) {}
 
     /**
      * Drops the saved key and address, and invalidates any in-flight [connect] so a slow answer
