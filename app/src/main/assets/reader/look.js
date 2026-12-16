@@ -906,6 +906,33 @@ const applyContrastState = (doc, state, background, text) => {
         state.boxStyle.textContent = ''
     }
 
+    if (state.dynamicElements.length) {
+        // Resolve dynamic colors before measuring painted boxes so a box without its own color
+        // sees the settled color of any var()-colored ancestor, keeping restore, read, and write
+        // in separate passes.
+        for (const entry of state.dynamicElements) {
+            if (!entry.overridden) continue
+            if (entry.hadInline) entry.el.style.setProperty('color', entry.value, entry.priority)
+            else entry.el.style.removeProperty('color')
+            entry.overridden = false
+            entry.applied = null
+        }
+        if (themeBgParsed && text && doc.defaultView) {
+            const win = doc.defaultView
+            const measured = state.dynamicElements.map(entry => [entry, win.getComputedStyle(entry.el).color])
+            for (const [entry, computed] of measured) {
+                const next = entry.boxGroup !== null && groupStyles[entry.boxGroup]
+                    ? groupStyles[entry.boxGroup].decideGroup(computed)
+                    : decideTheme(computed)
+                if (next !== computed) {
+                    entry.el.style.setProperty('color', next, entry.hadInline ? entry.priority : 'important')
+                    entry.overridden = true
+                    entry.applied = next
+                }
+            }
+        }
+    }
+
     if (state.boxLevels.length) {
         if (!themeBgParsed || !text) {
             for (const level of state.boxLevels) {
@@ -944,31 +971,6 @@ const applyContrastState = (doc, state, background, text) => {
                 }
                 if (addedBase) renderLinkStyle()
             }
-        }
-    }
-
-    if (!state.dynamicElements.length) return
-    // Restore, measure, and write in separate passes so dynamic elements never interleave style
-    // reads and writes.
-    for (const entry of state.dynamicElements) {
-        if (!entry.overridden) continue
-        if (entry.hadInline) entry.el.style.setProperty('color', entry.value, entry.priority)
-        else entry.el.style.removeProperty('color')
-        entry.overridden = false
-        entry.applied = null
-    }
-    if (!themeBgParsed || !text) return
-    const win = doc.defaultView
-    if (!win) return
-    const measured = state.dynamicElements.map(entry => [entry, win.getComputedStyle(entry.el).color])
-    for (const [entry, computed] of measured) {
-        const next = entry.boxGroup !== null && groupStyles[entry.boxGroup]
-            ? groupStyles[entry.boxGroup].decideGroup(computed)
-            : decideTheme(computed)
-        if (next !== computed) {
-            entry.el.style.setProperty('color', next, entry.hadInline ? entry.priority : 'important')
-            entry.overridden = true
-            entry.applied = next
         }
     }
 }
