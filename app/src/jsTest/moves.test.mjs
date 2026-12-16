@@ -1,7 +1,7 @@
 // Slice 5: the chapter steps of a book and the place inside a chapter for Go to.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { anchorWithFallback, itemInPieces, neighbourOf, withinSpan } from '../main/assets/reader/moves.js'
+import { anchorWithFallback, isAtLastPage, itemInPieces, neighbourOf, withinSpan } from '../main/assets/reader/moves.js'
 
 const contents = [
     { index: 0, href: 's1.xhtml', depth: 0 },
@@ -177,4 +177,92 @@ test('dado o esqueleto de pedaços fora da tela, quando o lugar salvo não resol
         querySelector: selector => selector === '[data-foliate-chunk]' ? {} : null,
     }
     assert.equal(anchorWithFallback(() => null, () => 'heading-in-earlier-chunk')(skeleton), null)
+})
+
+test('dado Rolar no fundo com a última unidade curta toda visível abaixo da primária, então conta como fim do livro', () => {
+    const sections = [{ linear: 'yes' }, { linear: 'yes' }]
+    const spans = {
+        0: { start: -589, end: 411 },
+        1: { start: 411, end: 612.2 },
+    }
+    assert.equal(isAtLastPage({
+        atEnd: true, scrolled: true, size: 612, primaryUnitIndex: 0, sections,
+        unitSpan: i => spans[i] ?? null,
+    }), true)
+
+    // Still past the bottom of the viewport by more than the 2 px scroll tolerance.
+    const overflowing = { 0: { start: -585, end: 415 }, 1: { start: 415, end: 616.2 } }
+    assert.equal(isAtLastPage({
+        atEnd: true, scrolled: true, size: 612, primaryUnitIndex: 0, sections,
+        unitSpan: i => overflowing[i] ?? null,
+    }), false)
+})
+
+test('dado duas colunas no último spread com a última unidade curta toda visível ao lado da primária, então conta como fim do livro', () => {
+    const sections = [{ linear: 'yes' }, { linear: 'yes' }, { linear: 'yes' }, { linear: 'yes' }]
+    const spans = {
+        2: { start: -800, end: 400 },
+        3: { start: 400, end: 800.4 },
+    }
+    assert.equal(isAtLastPage({
+        atEnd: true, scrolled: false, size: 800, primaryUnitIndex: 2, sections,
+        unitSpan: i => spans[i] ?? null,
+    }), true)
+
+    // Trailing unit extends into another spread.
+    const nextSpread = { 2: { start: -800, end: 400 }, 3: { start: 400, end: 1200 } }
+    assert.equal(isAtLastPage({
+        atEnd: true, scrolled: false, size: 800, primaryUnitIndex: 2, sections,
+        unitSpan: i => nextSpread[i] ?? null,
+    }), false)
+})
+
+test('dado o fim do primeiro de três pedaços de uma seção grande mesmo com atEnd verdadeiro, então não conta como fim do livro', () => {
+    const sections = [{ linear: 'yes' }, { linear: 'yes' }, { linear: 'yes' }]
+    // Later chunks not loaded yet (or still loading).
+    assert.equal(isAtLastPage({
+        atEnd: true, scrolled: false, size: 400, primaryUnitIndex: 0, sections,
+        unitSpan: i => (i === 0 ? { start: -3600, end: 400 } : null),
+    }), false)
+    // Second chunk loaded and rendered past the current page, third unloaded.
+    assert.equal(isAtLastPage({
+        atEnd: true, scrolled: false, size: 400, primaryUnitIndex: 0, sections,
+        unitSpan: i => (i === 0 ? { start: -3600, end: 400 } : i === 1 ? { start: 400, end: 4400 } : null),
+    }), false)
+    // Two-column spread where the second chunk begins in the right column and continues past it.
+    assert.equal(isAtLastPage({
+        atEnd: true, scrolled: false, size: 800, primaryUnitIndex: 0, sections,
+        unitSpan: i => (i === 0 ? { start: -3200, end: 400 } : i === 1 ? { start: 400, end: 4400 } : null),
+    }), false)
+})
+
+test('dado o último pedaço ou unidades posteriores não lineares, quando está no fim, então conta como fim do livro', () => {
+    const sections = [{ linear: 'yes' }, { linear: 'no' }, { linear: 'no' }]
+    assert.equal(isAtLastPage({
+        atEnd: true, scrolled: false, size: 400, primaryUnitIndex: 0, sections,
+        unitSpan: i => (i === 0 ? { start: -800, end: 400 } : null),
+    }), true)
+
+    // A non-linear unit followed by an unloaded linear unit still holds the end back.
+    const withLinearAfter = [{ linear: 'yes' }, { linear: 'no' }, { linear: 'yes' }]
+    assert.equal(isAtLastPage({
+        atEnd: true, scrolled: false, size: 400, primaryUnitIndex: 0, sections: withLinearAfter,
+        unitSpan: i => (i === 0 ? { start: -800, end: 400 } : null),
+    }), false)
+})
+
+test('dado atEnd falso ou primária ainda carregando, então nunca conta como fim do livro', () => {
+    const sections = [{ linear: 'yes' }]
+    assert.equal(isAtLastPage({
+        atEnd: false, scrolled: false, size: 400, primaryUnitIndex: 0, sections,
+        unitSpan: () => ({ start: 0, end: 400 }),
+    }), false)
+    assert.equal(isAtLastPage({
+        atEnd: true, scrolled: false, size: 400, primaryUnitIndex: 0, sections,
+        unitSpan: () => null,
+    }), false)
+    assert.equal(isAtLastPage({
+        atEnd: true, scrolled: false, size: 0, primaryUnitIndex: 0, sections,
+        unitSpan: () => ({ start: 0, end: 0 }),
+    }), false)
 })

@@ -5,7 +5,7 @@ import { relocatedMessage, contentsOf, navigationQueue, chapterOf, chapterFracti
 import { elementOf, markerOf } from './markers.js'
 import { DEFAULT_LOOK, checkedLook, stylesOf, sidesOf, markAligned, hostBackgroundOf, hyphenatesIn, probeLanguage, applyReadableColors, refreshReadableColors } from './look.js'
 import { tapFraction } from './taps.js'
-import { anchorWithFallback, itemInPieces, neighbourOf, withinSpan } from './moves.js'
+import { anchorWithFallback, isAtLastPage, itemInPieces, neighbourOf, withinSpan } from './moves.js'
 
 const send = message => kamayoqBridge.postMessage(JSON.stringify(message))
 // What tells where the reader is leaves in order: a place may wait for its chapter to be measured.
@@ -385,13 +385,22 @@ const startOf = index => {
 }
 
 // The paginator's atEnd, checked against its own units: on the emulator it said true at the end of
-// the first of three chunks of a large section (run 44336477967), so no later unit may hold anything.
-// A chunk known to be empty reads as linear 'no' once split, so it does not hold the end back. The
-// units are counted from the page's own, not from its section's number, which counts no chunks.
+// the first of three chunks of a large section (run 44336477967), so any later linear unit that is
+// unloaded, still loading, or extends past the viewport holds the end back. In multi-column spreads
+// and in Scroll, however, primaryUnitIndex tracks the leading edge of the viewport, so short
+// trailing units can already be completely visible while primaryUnitIndex stays earlier; those
+// units count as finished. An empty chunk reads as linear 'no' once split and never holds the end.
 const atLastPage = () => {
     const renderer = view.renderer
-    if (!renderer.atEnd) return false
-    return !renderer.sections.slice(renderer.primaryUnitIndex + 1).some(unit => unit.linear !== 'no')
+    if (!renderer) return false
+    return isAtLastPage({
+        atEnd: renderer.atEnd,
+        scrolled: renderer.scrolled,
+        size: renderer.size,
+        primaryUnitIndex: renderer.primaryUnitIndex,
+        sections: renderer.sections,
+        unitSpan: index => renderer.unitSpan(index),
+    })
 }
 
 // The page around the section's frames (below a short chapter in Scroll, the sides of a wide screen):

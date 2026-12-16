@@ -2589,6 +2589,16 @@ export class Paginator extends HTMLElement {
         for (const [index, view] of this.#views) if (view.document === doc) return index
         return -1
     }
+    // Kamayoq: viewport-relative span of a loaded, rendered unit along the reading axis, or null
+    // while unloaded or still loading. Tells whether linear units past the primary are already
+    // completely on screen (in a multi-column spread or above the bottom of scrolled flow).
+    unitSpan(index) {
+        const view = this.#views.get(index)
+        if (!view?.rendered) return null
+        const start = this.#getViewOffset(index) - this.#renderedStart
+        const size = view.element.getBoundingClientRect()[this.sideProp]
+        return { start, end: start + size }
+    }
     setAttribute(name, value) {
         // The scrolled-mode scroll handler is debounced, so #anchor and
         // #primaryIndex can lag behind the user's actual viewport by up to

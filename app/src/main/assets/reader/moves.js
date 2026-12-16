@@ -161,3 +161,43 @@ export const itemInPieces = (contents, here, positionOf, piece, pieceOf) => {
     }
     return started ?? beforeSection(contents, here[0])
 }
+
+// Matches paginator.js's scrolled atEnd tolerance (2 px) and paginated page-rounding tolerance
+// (0.01 of the viewport, plus 2 px for fractional-DPR scroll clamping).
+const SCROLL_END_TOLERANCE_PX = 2
+const PAGE_END_TOLERANCE_RATIO = 0.01
+
+/**
+ * Whether the reader is at the last page of the book: the paginator reports [atEnd], the primary
+ * unit is rendered and ends within the viewport, and every linear unit after [primaryUnitIndex] is
+ * also loaded, rendered, and completely within the viewport (visible in the current spread or
+ * above the bottom of Scroll). Unloaded, still-loading, or overflowing later units — such as later
+ * chunks of a split section — hold the end back.
+ */
+export const isAtLastPage = ({
+    atEnd,
+    scrolled = false,
+    size,
+    primaryUnitIndex,
+    sections,
+    unitSpan,
+} = {}) => {
+    if (!atEnd || !Array.isArray(sections) || !Number.isInteger(primaryUnitIndex)
+        || primaryUnitIndex < 0 || primaryUnitIndex >= sections.length) return false
+    if (!Number.isFinite(size) || !(size > 0) || typeof unitSpan !== 'function') return false
+    const limit = size + (scrolled ? SCROLL_END_TOLERANCE_PX : SCROLL_END_TOLERANCE_PX + size * PAGE_END_TOLERANCE_RATIO)
+    const fits = index => {
+        const span = unitSpan(index)
+        return Boolean(span)
+            && Number.isFinite(span.start)
+            && Number.isFinite(span.end)
+            && span.end >= span.start
+            && span.end <= limit
+    }
+    if (!fits(primaryUnitIndex)) return false
+    for (let i = primaryUnitIndex + 1; i < sections.length; i++) {
+        if (sections[i]?.linear === 'no') continue
+        if (!fits(i)) return false
+    }
+    return true
+}
