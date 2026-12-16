@@ -200,6 +200,117 @@ test('dado um capítulo de romance dividido em Rolar rolado até o fundo, então
     assert.equal(chapterFraction(bookFraction, 0.5, 1), 1)
 })
 
+test('dado uma seção em pedaços de tamanhos desiguais em Rolar, quando a pessoa rola só para baixo até o fim, então o progresso acompanha o peso real de cada pedaço sem voltar para trás', () => {
+    // Chunks are weighted by markup bounds in section-chunks.js: [0, 0.65], [0.65, 0.67], [0.67, 1].
+    // Chunk 1 holds only 2 % of the section and fits on one screen; dividing its visible share by
+    // chunks (1/3) overshoots to ~0.98 and then drops back to ~0.69 on entering chunk 2.
+    const bottomOfChunk0 = scrolledFraction({
+        fraction: 0.58, sectionFraction: 0.58, endSectionFraction: 0.65,
+        sectionStart: 0, sectionEnd: 1,
+        visibleStart: 5800, visibleEnd: 6500, viewSize: 6500, chunks: 3, lastChunk: false,
+    })
+    const wholeSmallChunk1 = scrolledFraction({
+        fraction: 0.65, sectionFraction: 0.65, endSectionFraction: 0.67,
+        sectionStart: 0, sectionEnd: 1,
+        visibleStart: 0, visibleEnd: 700, viewSize: 200, chunks: 3, lastChunk: false,
+    })
+    const topOfChunk2 = scrolledFraction({
+        fraction: 0.67, sectionFraction: 0.67, endSectionFraction: 0.6865,
+        sectionStart: 0, sectionEnd: 1,
+        visibleStart: 0, visibleEnd: 165, viewSize: 3300, chunks: 3, lastChunk: true,
+    })
+    const middleOfChunk2 = scrolledFraction({
+        fraction: 0.77, sectionFraction: 0.77, endSectionFraction: 0.84,
+        sectionStart: 0, sectionEnd: 1,
+        visibleStart: 1000, visibleEnd: 1700, viewSize: 3300, chunks: 3, lastChunk: true,
+    })
+    // Within 2 px of the bottom of the last chunk: still closes at 1 despite fractional scroll clamping.
+    const nearBottomOfChunk2 = scrolledFraction({
+        fraction: 0.93, sectionFraction: 0.93, endSectionFraction: 0.9998,
+        sectionStart: 0, sectionEnd: 1,
+        visibleStart: 2599, visibleEnd: 3299, viewSize: 3300.4, chunks: 3, lastChunk: true,
+    })
+
+    assert.ok(
+        wholeSmallChunk1 >= bottomOfChunk0
+            && topOfChunk2 >= wholeSmallChunk1
+            && middleOfChunk2 >= topOfChunk2
+            && nearBottomOfChunk2 >= middleOfChunk2,
+        `scrolled progress went backwards: ${[bottomOfChunk0, wholeSmallChunk1, topOfChunk2, middleOfChunk2, nearBottomOfChunk2].join(' -> ')}`,
+    )
+    assert.equal(bottomOfChunk0, 0.65)
+    assert.equal(wholeSmallChunk1, 0.67)
+    assert.equal(topOfChunk2, 0.6865)
+    assert.equal(middleOfChunk2, 0.84)
+    assert.equal(nearBottomOfChunk2, 1)
+})
+
+test('dado uma seção em pedaços desiguais dentro de um livro de várias seções em Rolar, quando atravessa um pedaço curto, então a fração do livro e a do capítulo avançam sem pular ao fim', () => {
+    // Section occupies [0.25, 0.75] of the book; chunk 1 spans [0.5, 0.625] of the section and fits
+    // on one screen, while chunk 2 spans [0.625, 1]. A split-file chapter sits at [0.5, 0.625] of
+    // the book: overshooting chunk 1 prematurely marks the chapter finished (1) and then drops back.
+    const inSmallChunk1 = scrolledFraction({
+        fraction: 0.5, sectionFraction: 0.5, endSectionFraction: 0.625,
+        sectionStart: 0.25, sectionEnd: 0.75,
+        visibleStart: 0, visibleEnd: 700, viewSize: 200, chunks: 3, lastChunk: false,
+    })
+    const intoChunk2 = scrolledFraction({
+        fraction: 0.5625, sectionFraction: 0.625, endSectionFraction: 0.671875,
+        sectionStart: 0.25, sectionEnd: 0.75,
+        visibleStart: 0, visibleEnd: 125, viewSize: 1000, chunks: 3, lastChunk: true,
+    })
+
+    assert.equal(inSmallChunk1, 0.5625)
+    assert.equal(intoChunk2, 0.5859375)
+    assert.equal(chapterFraction(inSmallChunk1, 0.5, 0.625), 0.5)
+    assert.equal(chapterFraction(intoChunk2, 0.5, 0.625), 0.6875)
+})
+
+test('dado uma seção grande cujos pedaços finais ficaram vazios em Rolar, quando o primeiro pedaço concentra todo o texto, então o progresso avança até 1 sem salto abrupto', () => {
+    // Trailing empty chunks merge into the last non-empty chunk's bounds [0, 1] in split.fraction()
+    // even though chunks is 3; dividing by chunks stalls around 0.66 and then jumps to 1 at the end.
+    const firstScreen = scrolledFraction({
+        fraction: 0, sectionFraction: 0, endSectionFraction: 0.5,
+        sectionStart: 0, sectionEnd: 1,
+        visibleStart: 0, visibleEnd: 700, viewSize: 1400, chunks: 3, lastChunk: true,
+    })
+    const justBeforeEnd = scrolledFraction({
+        fraction: 0.495, sectionFraction: 0.495, endSectionFraction: 0.995,
+        sectionStart: 0, sectionEnd: 1,
+        visibleStart: 495, visibleEnd: 995, viewSize: 1000, chunks: 3, lastChunk: true,
+    })
+    const atEnd = scrolledFraction({
+        fraction: 0.5, sectionFraction: 0.5, endSectionFraction: 1,
+        sectionStart: 0, sectionEnd: 1,
+        visibleStart: 500, visibleEnd: 1000, viewSize: 1000, chunks: 3, lastChunk: true,
+    })
+
+    assert.equal(firstScreen, 0.5)
+    assert.equal(justBeforeEnd, 0.995)
+    assert.equal(atEnd, 1)
+})
+
+test('dado uma fração de fim em Rolar fora dos limites ou inválida, então fica presa entre o começo e 1 ou cai de volta na fração do paginator', () => {
+    // Float overshoot past 1 stays clamped to 1 without letting an intermediate chunk exceed the section.
+    assert.equal(scrolledFraction({
+        fraction: 0.9, sectionFraction: 0.9, endSectionFraction: 1.0000000000000002,
+        sectionStart: 0, sectionEnd: 1,
+        visibleStart: 900, visibleEnd: 1000, viewSize: 1000, chunks: 3, lastChunk: false,
+    }), 1)
+    // An end fraction behind the leading edge never pulls progress backwards past sectionFraction.
+    assert.equal(scrolledFraction({
+        fraction: 0.65, sectionFraction: 0.65, endSectionFraction: 0.6,
+        sectionStart: 0, sectionEnd: 1,
+        visibleStart: 0, visibleEnd: 100, viewSize: 1000, chunks: 3, lastChunk: false,
+    }), 0.65)
+    // A non-finite endSectionFraction falls back to the paginator's reported book fraction.
+    assert.equal(scrolledFraction({
+        fraction: 0.4, sectionFraction: 0.4, endSectionFraction: NaN,
+        sectionStart: 0, sectionEnd: 1,
+        visibleStart: 0, visibleEnd: 700, viewSize: 1400, chunks: 3, lastChunk: false,
+    }), 0.4)
+})
+
 test('dado geometria ausente ou zerada em Rolar, então cai de volta na fração relatada pelo paginator', () => {
     assert.equal(scrolledFraction({
         fraction: 0.4, sectionFraction: 0.4, sectionStart: 0, sectionEnd: 1,
