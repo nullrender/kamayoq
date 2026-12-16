@@ -262,16 +262,9 @@ fun ReaderHost(
     val scope = rememberCoroutineScope()
     val notices = remember(chapterId) { SnackbarHostState() }
     val resources = LocalResources.current
-    var readingState by remember(state) {
-        mutableStateOf(
-            when (val opened = state) {
-                is Opening.ReadyText -> opened.readingState
-                is Opening.ReadySplit -> opened.readingState
-                is Opening.Ready -> opened.readingState
-                else -> null
-            },
-        )
-    }
+    // Keyed by chapterId rather than state so an Undo from a notice that outlives a reopening
+    // still updates the state shown by the new opening.
+    var readingState by remember(chapterId) { mutableStateOf<ReadingState?>(null) }
     var marking by remember(state) { mutableStateOf(false) }
     fun markCompleted(turnsRound: Long) {
         if (marking) return
@@ -298,17 +291,17 @@ fun ReaderHost(
             val message = resources.getString(R.string.state_changed, resources.getString(stateName(ReadingState.COMPLETED)))
             val answer = notices.showUndoNotice(message, resources.getString(R.string.undo))
             if (answer == SnackbarResult.ActionPerformed) {
-                var undone = false
-                opening.turns.ifLatest(turnsRound) {
-                    store.setReadingState(workId, before)
-                    undone = true
-                }
-                if (undone) readingState = before
+                // The notice outlives a reopening of the same chapter, so Undo waits for whichever
+                // round's saves are running instead of being dropped by the older round.
+                opening.turns.waitForSaves()
+                withContext(Dispatchers.IO) { store.setReadingState(workId, before) }
+                readingState = before
             }
         }
     }
     fun thenReopen(change: () -> Unit) {
         state = Opening.Loading
+        readingState = null
         scope.launch {
             withContext(Dispatchers.IO) { change() }
             round++
@@ -340,7 +333,7 @@ fun ReaderHost(
         val screen = coroutineContext.job
         // Owned inside the work, before the result reaches the screen: leaving while it opens drops
         // the result with CancellationException, and leaving right after it never composes it.
-        state = try {
+        val opened = try {
             opening.turns.open { turnsRound ->
                 openChapter(store, opening, kavita, tree, workId, readingNow ?: chapterId, turnsRound) { screen.isActive }.also { owned.take(thisRound, it) }
             }
@@ -357,6 +350,13 @@ fun ReaderHost(
             Log.e("Kamayoq", "Opening a chapter failed", e)
             Opening.Failed
         }
+        readingState = when (opened) {
+            is Opening.ReadyText -> opened.readingState
+            is Opening.ReadySplit -> opened.readingState
+            is Opening.Ready -> opened.readingState
+            else -> null
+        }
+        state = opened
     }
     when (val current = state) {
         // With Back: a long copy must not keep the person here.
