@@ -16,7 +16,8 @@ class ReadingStatesOfferTest {
         type: WorkType = WorkType.COMICS,
         publication: Publication = Publication.UNKNOWN,
         isLast: Boolean = true,
-    ) = ReadingStates.offerMarkCompleted(state, type, publication, isLast)
+        everyOtherRead: Boolean = true,
+    ) = ReadingStates.offerMarkCompleted(state, type, publication, isLast, everyOtherRead)
 
     @Test
     fun `dado uma obra local no último capítulo, então oferece Marcar como Lido`() {
@@ -77,5 +78,18 @@ class ReadingStatesOfferTest {
         assertFalse(offer(type = WorkType.COMICS, publication = Publication.UNKNOWN, isLast = false))
         assertFalse(offer(type = WorkType.BOOKS, publication = Publication.UNKNOWN, isLast = false))
         assertFalse(offer(type = WorkType.NOVELS, publication = Publication(PublicationStatus.CANCELLED, 0), isLast = false))
+    }
+
+    @Test
+    fun `dado o último capítulo de uma obra local com um capítulo anterior sem marca, então não oferece Marcar como Lido`() {
+        for (type in listOf(WorkType.COMICS, WorkType.NOVELS)) {
+            assertFalse(offer(type = type, publication = Publication.UNKNOWN, everyOtherRead = false), "$type")
+        }
+    }
+
+    @Test
+    fun `dado o último volume de um livro com um volume anterior sem marca, então não oferece Marcar como Lido`() {
+        assertFalse(offer(type = WorkType.BOOKS, publication = Publication.UNKNOWN, everyOtherRead = false))
+        assertFalse(offer(type = WorkType.BOOKS, publication = Publication(PublicationStatus.COMPLETED, 0), everyOtherRead = false))
     }
 }

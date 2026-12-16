@@ -267,4 +267,37 @@ class ImageEndBlockTest {
 
         compose.onNodeWithText(text(R.string.mark_completed)).assertDoesNotExist()
     }
+
+    @Test
+    fun `dado um quadrinho local aberto no último capítulo com o anterior não lido, quando chega ao bloco de fim, então Marcar como Lido não aparece`() {
+        val folder = FolderInMemory(app, listOf("Gantz")).apply {
+            moreChapters = mapOf("Gantz" to listOf("Cap. 2.cbz"))
+        }
+        val first = "Comics/Gantz/Cap. 1.cbz"
+        val last = "Comics/Gantz/Cap. 2.cbz"
+        app.store.importLocal(
+            folder.tree.toString(),
+            FolderConvention.read(listOf(first, last)),
+            mapOf(first to FileStamp(10, 1), last to FileStamp(10, 1)),
+        )
+        val work = app.store.works().single { it.title == "Gantz" }
+        val chapters = app.store.chapters(work.id)
+        assertEquals(listOf(first, last), chapters.map { it.path })
+        val lastChapter = chapters.last()
+        app.store.setReadingState(work.id, ReadingState.READING)
+        shadowOf(app.contentResolver).registerInputStream(
+            DocumentsContract.buildDocumentUriUsingTree(folder.tree, "Gantz/Cap. 2.cbz"),
+            ByteArrayInputStream(onePageCbz()),
+        )
+        val opening = ChapterOpening(app, folder, app.store, app.kavitaSync::chapterFile)
+        compose.setContent {
+            ReaderHost(app.store, opening, app.kavitaSync, folder.tree, "test-device", work.id, lastChapter.id, onOpenChapter = {}, onBack = {})
+        }
+        compose.waitUntil(30_000) { compose.onAllNodes(hasScrollToIndexAction()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+        compose.onNode(hasScrollToIndexAction()).performTouchInput { swipeUp() }
+        waitFor(text(R.string.reader_image_last_available))
+
+        compose.onNodeWithText(text(R.string.mark_completed)).assertDoesNotExist()
+    }
 }

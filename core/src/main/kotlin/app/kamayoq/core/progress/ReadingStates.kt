@@ -90,15 +90,17 @@ object ReadingStates {
 
     /**
      * Whether the end block offers "Mark as Completed": only on the last chapter or volume, when
-     * the work is not Completed yet and the app cannot set Completed by itself (any book, an
-     * unknown publication such as a local work, or a Cancelled publication). A series still
-     * ongoing, on hiatus, or Completed at the source does not offer it.
+     * every earlier chapter or volume is read ([everyOtherRead]), the work is not Completed yet and
+     * the app cannot set Completed by itself (any book, an unknown publication such as a local
+     * work, or a Cancelled publication). A series still ongoing, on hiatus, or Completed at the
+     * source does not offer it.
      */
     fun offerMarkCompleted(
         state: ReadingState?,
         type: WorkType,
         publication: Publication,
         isLast: Boolean,
+        everyOtherRead: Boolean = true,
     ): Boolean = isLast && state != ReadingState.COMPLETED &&
         (type == WorkType.BOOKS || publication.status == null || publication.status == PublicationStatus.CANCELLED)
 
