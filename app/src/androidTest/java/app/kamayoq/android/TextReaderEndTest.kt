@@ -247,7 +247,7 @@ class TextReaderEndTest {
     }
 
     @Test
-    fun `dado o livro curto lido até o bloco de fim então aparece Marcar como Lido e tocar põe a obra em Lido`() {
+    fun `dado o livro curto lido até o bloco de fim então o botão Marcar como Lido aparece e some depois do toque`() {
         offerMarkCompleted = true
         readToTheEnd()
 

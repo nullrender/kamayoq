@@ -27,6 +27,7 @@ import androidx.test.core.app.ApplicationProvider
 import app.kamayoq.core.kavita.ImportedChapter
 import app.kamayoq.core.kavita.ImportedWork
 import app.kamayoq.core.library.ChapterFormat
+import app.kamayoq.core.library.ContentCheck
 import app.kamayoq.core.library.FileStamp
 import app.kamayoq.core.library.FolderConvention
 import app.kamayoq.core.library.Publication
@@ -36,12 +37,15 @@ import app.kamayoq.core.library.WorkDetails
 import app.kamayoq.core.library.WorkType
 import app.kamayoq.core.progress.ChapterProgress
 import app.kamayoq.core.progress.ReadingState
+import app.kamayoq.core.progress.StripPosition
 import app.kamayoq.core.reader.ImageMode
+import app.kamayoq.data.LibraryStore
 import app.kamayoq.data.StoredReadingState
 import app.kamayoq.data.kavita.KavitaChapterFile
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.time.Instant
 import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -299,5 +303,50 @@ class ImageEndBlockTest {
         waitFor(text(R.string.reader_image_last_available))
 
         compose.onNodeWithText(text(R.string.mark_completed)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `dado um quadrinho local no último capítulo com tudo lido, quando toco em Marcar como Lido, o leitor reabre numa rodada nova e toco em Desfazer, então a obra volta ao estado anterior`() {
+        val folder = FolderInMemory(app, listOf("Gantz"))
+        val path = "Comics/Gantz/Cap. 1.cbz"
+        app.store.importLocal(folder.tree.toString(), FolderConvention.read(listOf(path)), mapOf(path to FileStamp(10, 1)))
+        val work = app.store.works().single { it.title == "Gantz" }
+        val chapter = app.store.chapters(work.id).single()
+        val cbz = onePageCbz()
+        val uri = DocumentsContract.buildDocumentUriUsingTree(folder.tree, "Gantz/cap")
+        val at = Instant.parse("2026-12-16T12:00:00Z")
+        // Confirm the hash before seeding progress so opening keeps this chapter edition.
+        app.store.confirmContent(chapter.id, ContentCheck.hashOfFile(ByteArrayInputStream(cbz)))
+        app.store.saveProgress(chapter.id, ChapterProgress(null, StripPosition(1, 1, at, "test-device"), 0))
+        app.store.adoptRemote(chapter.id, page = 0, pageCount = 1, serverAt = null, at = at, reason = LibraryStore.PREVIOUS)
+        app.store.setReadingState(work.id, ReadingState.READING)
+        shadowOf(app.contentResolver).registerInputStream(uri, ByteArrayInputStream(cbz))
+        val opening = ChapterOpening(app, folder, app.store, app.kavitaSync::chapterFile)
+        compose.setContent {
+            ReaderHost(app.store, opening, app.kavitaSync, folder.tree, "test-device", work.id, chapter.id, onOpenChapter = {}, onBack = {})
+        }
+        compose.waitUntil(30_000) { compose.onAllNodes(hasScrollToIndexAction()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+        compose.onNode(hasScrollToIndexAction()).performTouchInput { swipeUp() }
+        waitFor(text(R.string.reader_image_last_available))
+        waitFor(text(R.string.moved_go_back))
+
+        compose.onNodeWithText(text(R.string.mark_completed)).assertIsDisplayed().performClick()
+        compose.waitUntil(10_000) { app.store.readingState(work.id) == StoredReadingState(ReadingState.COMPLETED, null) }
+        waitFor(text(R.string.undo))
+
+        // Fresh stream for the second opening that "Go back to the previous one" starts via thenReopen.
+        shadowOf(app.contentResolver).registerInputStream(uri, ByteArrayInputStream(cbz))
+        compose.onNodeWithText(text(R.string.moved_go_back)).performClick()
+        compose.waitUntil(30_000) {
+            compose.onAllNodes(hasText(text(R.string.moved_go_back))).fetchSemanticsNodes().isEmpty() &&
+                compose.onAllNodes(hasScrollToIndexAction()).fetchSemanticsNodes().isNotEmpty()
+        }
+        waitFor(text(R.string.undo))
+
+        compose.onNodeWithText(text(R.string.undo)).performClick()
+
+        compose.waitUntil(10_000) { app.store.readingState(work.id) == StoredReadingState(ReadingState.READING, null) }
+        assertEquals(StoredReadingState(ReadingState.READING, null), app.store.readingState(work.id))
     }
 }
