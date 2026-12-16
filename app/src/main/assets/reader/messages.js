@@ -71,9 +71,41 @@ export const chapterFraction = (fraction, start, end) =>
         ? bounded((fraction - start) / (end - start))
         : null
 
+// Matches paginator.js's atEnd tolerance (2 px) for fractional scroll clamping at the bottom.
+const SCROLL_END_TOLERANCE_PX = 2
+
 // In Scroll, foliate-js reports only the viewport's leading edge, so a scrolled section stops below
-// 1 at the bottom. Placeholder returning the reported fraction unchanged until the calculation lands.
-export const scrolledFraction = ({ fraction } = {}) => bounded(fraction)
+// 1 at the bottom while Paginated measures the trailing edge of the visible page. Derive the
+// trailing-edge book fraction from the relocated view's geometry, closing the section at 1 only at
+// the end of its last chunk.
+export const scrolledFraction = ({
+    fraction,
+    sectionFraction,
+    sectionStart,
+    sectionEnd,
+    visibleStart,
+    visibleEnd,
+    viewSize,
+    chunks = 1,
+    lastChunk = true,
+} = {}) => {
+    const valid = [sectionFraction, sectionStart, sectionEnd, visibleStart, visibleEnd, viewSize, chunks].every(Number.isFinite)
+        && viewSize > 0
+        && chunks >= 1
+        && sectionEnd >= sectionStart
+    if (!valid) return bounded(fraction)
+    const atViewEnd = viewSize - visibleEnd <= SCROLL_END_TOLERANCE_PX
+    let endInSection
+    if (atViewEnd && lastChunk) {
+        endInSection = 1
+    } else {
+        const start = Math.max(0, Math.min(viewSize, visibleStart))
+        const end = Math.max(start, Math.min(viewSize, visibleEnd))
+        const visibleInSection = ((end - start) / viewSize) / chunks
+        endInSection = Math.min(1, Math.max(0, sectionFraction) + visibleInSection)
+    }
+    return bounded(sectionStart + endInSection * (sectionEnd - sectionStart))
+}
 
 // Messages leave in the order they were made, even when making one has to wait. One that fails to
 // be made is left out and said in the console; the ones after it still leave.

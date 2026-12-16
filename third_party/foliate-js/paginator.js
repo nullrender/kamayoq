@@ -4971,8 +4971,19 @@ export class Paginator extends HTMLElement {
             const primaryOffset = this.#getViewOffset(index)
             const primarySize = indexView
                 ? indexView.element.getBoundingClientRect()[this.sideProp] : this.#renderedViewSize
+            const visibleStart = this.#renderedStart - primaryOffset
+            const visibleEnd = this.#renderedEnd - primaryOffset
             detail.fraction = primarySize > 0
-                ? Math.max(0, Math.min(1, (this.#renderedStart - primaryOffset) / primarySize)) : 0
+                ? Math.max(0, Math.min(1, visibleStart / primarySize)) : 0
+            // Expose the relocated view's own viewport geometry so hosts can
+            // compute trailing-edge scrolled progress; renderer.start/end/viewSize
+            // track #primaryIndex, which can lag behind the viewport centre across
+            // section boundaries.
+            detail.scrolled = {
+                visibleStart,
+                visibleEnd,
+                viewSize: primarySize,
+            }
         } else if (this.#renderedPages > 0 && primaryView) {
             this.#header.style.visibility = this.#renderedPage > 0 ? 'visible' : 'hidden'
             const { localPage, fraction, size } = this.#pageFraction(index, primaryView)
@@ -4999,12 +5010,17 @@ export class Paginator extends HTMLElement {
     }
     // Report a chunk's position as a position in its whole section
     #inSection(detail) {
-        const { spine, chunk, count } = this.#units[detail.index] ?? {}
+        const unitIndex = detail.index
+        const { spine, chunk, count } = this.#units[unitIndex] ?? {}
         if (count > 1) {
             const split = this.#splits.get(spine)
             detail.fraction = split ? split.fraction(chunk, detail.fraction ?? 0)
                 : (chunk + (detail.fraction ?? 0)) / count
             if (detail.size != null) detail.size /= count
+        }
+        if (detail.scrolled) {
+            detail.scrolled.chunks = count ?? 1
+            detail.scrolled.lastChunk = !this.#continuesSection(unitIndex)
         }
         detail.index = spine ?? detail.index
         return detail

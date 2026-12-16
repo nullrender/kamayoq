@@ -1,7 +1,7 @@
 import './foliate-js/view.js'
 import { EPUB } from './foliate-js/epub.js'
 import { neutralizeRefresh } from './sections.js'
-import { relocatedMessage, contentsOf, navigationQueue, chapterOf, chapterFraction, orderedSender } from './messages.js'
+import { relocatedMessage, contentsOf, navigationQueue, chapterOf, chapterFraction, scrolledFraction, orderedSender } from './messages.js'
 import { elementOf, markerOf } from './markers.js'
 import { DEFAULT_LOOK, checkedLook, stylesOf, sidesOf, markAligned, hostBackgroundOf, hyphenatesIn, probeLanguage, applyReadableColors, refreshReadableColors } from './look.js'
 import { tapFraction } from './taps.js'
@@ -92,11 +92,27 @@ const open = async token => {
     const inChapter = index.chapters ? chapterMeter(index.chapters) : null
     meter = inChapter
     chapterKeys = Array.isArray(index.chapters?.keys) ? index.chapters.keys : []
+    const sectionStarts = view.getSectionFractions()
     // The view handles the paginator's event first and keeps the result in lastLocation; the
     // paginator's event is the one that says why it moved. The marker is taken now, while the range
     // is the one on screen.
     view.renderer.addEventListener('relocate', ({ detail }) => {
-        const location = view.lastLocation
+        const raw = view.lastLocation
+        const section = raw?.section?.current
+        // In Scroll, foliate-js measures the viewport's leading edge; map it to the trailing edge
+        // so both book progress and split-file chapter progress reach 1 at the bottom, as in Pages.
+        const location = detail.scrolled && raw
+            ? {
+                ...raw,
+                fraction: scrolledFraction({
+                    fraction: raw.fraction,
+                    sectionFraction: detail.fraction,
+                    sectionStart: sectionStarts[section],
+                    sectionEnd: sectionStarts[section + 1],
+                    ...detail.scrolled,
+                }),
+            }
+            : raw
         const message = relocatedMessage(location, detail.reason, markerOf(location?.range))
         post(async () => inChapter ? { ...message, ...await inChapter(location) } : message)
     })
