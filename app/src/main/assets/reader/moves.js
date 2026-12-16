@@ -54,3 +54,11 @@ export const anchorWithFallback = (place, fallback) => doc => {
     if (isChunkSkeleton(doc)) return null
     return anchorIn(doc, fallback) ?? 0
 }
+
+/**
+ * The item of [contents] that owns the current page of a chunked section, when TOCProgress would
+ * otherwise name the last item of the whole section because later headings are empty placeholders.
+ * Returns the owning item (or a synthetic `{ id, href: null }` for a destination-less group), null
+ * before the first item of the book, or undefined when the chunk cannot be placed.
+ */
+export const itemInPieces = (contents, here, positionOf, piece, pieceOf) => undefined

@@ -1,7 +1,7 @@
 // Slice 5: the chapter steps of a book and the place inside a chapter for Go to.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { anchorWithFallback, neighbourOf, withinSpan } from '../main/assets/reader/moves.js'
+import { anchorWithFallback, itemInPieces, neighbourOf, withinSpan } from '../main/assets/reader/moves.js'
 
 const contents = [
     { index: 0, href: 's1.xhtml', depth: 0 },
@@ -24,6 +24,117 @@ test('dado a página sob nenhum item, então o próximo é o primeiro e não há
     assert.equal(neighbourOf(contents, undefined, 1), 0)
     assert.equal(neighbourOf(contents, undefined, -1), null)
     assert.equal(neighbourOf([], undefined, 1), null)
+})
+
+test('dado itens consecutivos do sumário com o mesmo destino, quando peço próximo ou anterior, então pula os iguais sem ficar parado', () => {
+    const duplicated = [
+        { index: 0, tocId: 0, href: 'p.xhtml', depth: 0 },
+        { index: 1, tocId: 1, href: 'c1.xhtml', depth: 0 },
+        { index: 2, tocId: 2, href: 'c1.xhtml', depth: 1 },
+        { index: 3, tocId: 3, href: 'c2.xhtml', depth: 0 },
+    ]
+    assert.equal(neighbourOf(duplicated, 'c1.xhtml', 1), 3)
+    assert.equal(neighbourOf(duplicated, 'c1.xhtml', -1), 0)
+    assert.equal(neighbourOf(duplicated, { id: 1, href: 'c1.xhtml' }, 1), 3)
+    assert.equal(neighbourOf(duplicated, { id: 2, href: 'c1.xhtml' }, -1), 0)
+})
+
+test('dado itens com o mesmo destino no começo ou no fim do sumário, quando peço além da ponta, então não há para onde ir', () => {
+    const atEnds = [
+        { index: 0, tocId: 0, href: 'c1.xhtml', depth: 0 },
+        { index: 1, tocId: 1, href: 'c1.xhtml', depth: 1 },
+        { index: 2, tocId: 2, href: 'c2.xhtml', depth: 0 },
+        { index: 3, tocId: 3, href: 'c2.xhtml', depth: 1 },
+    ]
+    assert.equal(neighbourOf(atEnds, 'c1.xhtml', 1), 2)
+    assert.equal(neighbourOf(atEnds, 'c1.xhtml', -1), null)
+    assert.equal(neighbourOf(atEnds, { id: 1, href: 'c1.xhtml' }, -1), null)
+    assert.equal(neighbourOf(atEnds, 'c2.xhtml', 1), null)
+    assert.equal(neighbourOf(atEnds, { id: 2, href: 'c2.xhtml' }, 1), null)
+    assert.equal(neighbourOf(atEnds, { id: 3, href: 'c2.xhtml' }, -1), 1)
+})
+
+test('dado um título de grupo sem destino no meio do sumário, quando peço próximo ou anterior, então avança ou recua sem voltar ao começo do livro', () => {
+    // Item 1 in the book's TOC is a destination-less group heading between c1 (id 0) and c2 (id 2).
+    const grouped = [
+        { index: 0, tocId: 0, href: 'c1.xhtml', depth: 0 },
+        { index: 1, tocId: 2, href: 'c2.xhtml#cap-2', depth: 1 },
+        { index: 2, tocId: 3, href: 'c3.xhtml', depth: 0 },
+    ]
+    assert.equal(neighbourOf(grouped, { id: 1, href: null }, 1), 1)
+    assert.equal(neighbourOf(grouped, { id: 1, href: null }, -1), 0)
+})
+
+test('dado um título de grupo sem destino nas pontas ou sem posição no sumário, então nunca volta para trás nem pula ao item 0', () => {
+    const grouped = [
+        { index: 0, tocId: 1, href: 'c1.xhtml#cap-1', depth: 1 },
+        { index: 1, tocId: 2, href: 'c2.xhtml', depth: 0 },
+    ]
+    // Group at id 0, before the first navigable item.
+    assert.equal(neighbourOf(grouped, { id: 0, href: null }, 1), 0)
+    assert.equal(neighbourOf(grouped, { id: 0, href: null }, -1), null)
+    // Group at id 3, after the last navigable item.
+    assert.equal(neighbourOf(grouped, { id: 3, href: null }, 1), null)
+    assert.equal(neighbourOf(grouped, { id: 3, href: null }, -1), 1)
+    // Destination-less item with no position, or a destination absent from contents: never jump back to item 0.
+    assert.equal(neighbourOf(grouped, { href: null }, 1), null)
+    assert.equal(neighbourOf(grouped, { href: null }, -1), null)
+    assert.equal(neighbourOf(grouped, '', 1), null)
+    assert.equal(neighbourOf(grouped, '', -1), null)
+    assert.equal(neighbourOf(grouped, 'missing.xhtml', 1), null)
+})
+
+test('dado uma seção em pedaços no último capítulo do primeiro pedaço, então o item atual é esse capítulo e não o último da seção', () => {
+    const book = [
+        { index: 0, tocId: 0, href: 's1.xhtml#cap-1', depth: 0 },
+        { index: 1, tocId: 1, href: 's1.xhtml#cap-2', depth: 0 },
+        { index: 2, tocId: 2, href: 's1.xhtml#cap-3', depth: 0 },
+        { index: 3, tocId: 3, href: 's1.xhtml#cap-4', depth: 0 },
+    ]
+    const here = book.map(({ index, href }) => ({ index, href, fragment: href.split('#')[1] }))
+    // Piece 0 renders only cap-1 and cap-2 (at or before the current page); later headings live in other chunks.
+    const positionOf = fragment => ({ 'cap-1': -1, 'cap-2': 0 }[fragment] ?? null)
+
+    const current = itemInPieces(book, here, positionOf, 0, null)
+    assert.equal(current, book[1])
+    assert.equal(neighbourOf(book, current, 1), 2)
+    assert.equal(neighbourOf(book, current, -1), 0)
+})
+
+test('dado uma página num pedaço adiante antes do primeiro título dele, então o item atual vem do último título em pedaço anterior', () => {
+    const book = [
+        { index: 0, tocId: 0, href: 's1.xhtml#cap-1', depth: 0 },
+        { index: 1, tocId: 1, href: 's1.xhtml#cap-2', depth: 0 },
+        { index: 2, tocId: 2, href: 's1.xhtml#cap-3', depth: 0 },
+        { index: 3, tocId: 3, href: 's1.xhtml#cap-4', depth: 0 },
+    ]
+    const here = book.map(({ index, href }) => ({ index, href, fragment: href.split('#')[1] }))
+    // Piece 1 starts with the rest of cap-2, before cap-3's heading.
+    const positionOf = fragment => (fragment === 'cap-3' ? 1 : null)
+    const pieceOf = href => ({ 's1.xhtml#cap-1': 0, 's1.xhtml#cap-2': 0, 's1.xhtml#cap-3': 1, 's1.xhtml#cap-4': 1 }[href])
+
+    const current = itemInPieces(book, here, positionOf, 1, pieceOf)
+    assert.equal(current, book[1])
+    assert.equal(neighbourOf(book, current, 1), 2)
+    assert.equal(neighbourOf(book, current, -1), 0)
+})
+
+test('dado uma seção em pedaços com entrada no começo dela sem âncora, então uma página antes da primeira âncora pertence a essa entrada', () => {
+    const book = [
+        { index: 0, tocId: 0, href: 's1.xhtml', depth: 0 },
+        { index: 1, tocId: 1, href: 's1.xhtml#cap-2', depth: 1 },
+        { index: 2, tocId: 2, href: 's2.xhtml', depth: 0 },
+    ]
+    const here = [
+        { index: 0, href: 's1.xhtml', fragment: null },
+        { index: 1, href: 's1.xhtml#cap-2', fragment: 'cap-2' },
+    ]
+    const positionOf = fragment => (fragment === 'cap-2' ? 1 : null)
+
+    const current = itemInPieces(book, here, positionOf, 0, null)
+    assert.equal(current, book[0])
+    assert.equal(neighbourOf(book, current, 1), 1)
+    assert.equal(neighbourOf(book, current, -1), null)
 })
 
 test('dado um capítulo de 0,2 a 0,6 do livro, então metade dele fica em 0,4', () => {
