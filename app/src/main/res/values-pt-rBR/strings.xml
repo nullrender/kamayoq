@@ -125,6 +125,7 @@
     <string name="reader_opening">Abrindo o capítulo…</string>
     <string name="reader_missing">O arquivo deste capítulo não está mais na pasta.</string>
     <string name="reader_failed">Não foi possível abrir este capítulo.</string>
+    <string name="reader_section_failed">Não foi possível abrir esse capítulo. Você pode continuar lendo.</string>
     <string name="reader_no_pages">Este capítulo não tem imagens para mostrar.</string>
     <string name="reader_page_failed">Esta imagem não abre.</string>
     <string name="reader_page_label">Imagem %1$d de %2$d</string>

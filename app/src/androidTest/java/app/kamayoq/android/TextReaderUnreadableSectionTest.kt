@@ -1,9 +1,16 @@
 package app.kamayoq.android
 
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -13,13 +20,15 @@ import app.kamayoq.core.reader.ReaderMessage
 import app.kamayoq.core.reader.TextReading
 import app.kamayoq.epubfixtures.EpubFixtures
 import java.io.File
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import org.json.JSONTokener
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
-import org.junit.Before
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,10 +45,11 @@ class TextReaderUnreadableSectionTest {
     private val messages = LinkedBlockingQueue<ReaderMessage>()
     private val seen = CopyOnWriteArrayList<ReaderMessage>()
 
-    @Before
-    fun openBook() {
-        val written = File(compose.activity.cacheDir, "unreadable-section.epub").apply {
-            writeBytes(EpubFixtures.unreadableSection())
+    private fun openBook(epub: ByteArray, fileName: String = "unreadable-section.epub") {
+        messages.clear()
+        seen.clear()
+        val written = File(compose.activity.cacheDir, fileName).apply {
+            writeBytes(epub)
         }
         file = written
         val opened = EpubArchive.open(written)
@@ -76,6 +86,25 @@ class TextReaderUnreadableSectionTest {
         file?.delete()
     }
 
+    private fun View.findWebView(): WebView? = when (this) {
+        is WebView -> this
+        is ViewGroup -> (0 until childCount).firstNotNullOfOrNull { getChildAt(it).findWebView() }
+        else -> null
+    }
+
+    private fun visibleText(): String {
+        val answer = CompletableFuture<String>()
+        compose.runOnUiThread {
+            val webView = checkNotNull(compose.activity.window.decorView.findWebView()) { "No WebView on screen" }
+            assertEquals("Expected WebView to remain visible", View.VISIBLE, webView.visibility)
+            webView.evaluateJavascript(
+                "document.querySelector('foliate-view').renderer.getContents().map(c => c.doc.body.textContent).join(' ')",
+                answer::complete,
+            )
+        }
+        return JSONTokener(answer.get(30, TimeUnit.SECONDS)).nextValue() as? String ?: ""
+    }
+
     private fun openFromContents(title: String) {
         compose.onNodeWithText(compose.activity.getString(R.string.reader_contents)).performClick()
         compose.waitUntil(10_000) {
@@ -95,6 +124,7 @@ class TextReaderUnreadableSectionTest {
 
     @Test
     fun `dado um livro com capítulo ilegível quando abro esse capítulo pelo sumário então o erro do leitor chega e aparece na tela`() {
+        openBook(EpubFixtures.unreadableSection())
         messages.clear()
 
         openFromContents("Seção 2")
@@ -114,6 +144,7 @@ class TextReaderUnreadableSectionTest {
 
     @Test
     fun `dado um livro com capítulo ilegível no meio quando pulo para o capítulo seguinte pelo sumário então ele abre sem erro`() {
+        openBook(EpubFixtures.unreadableSection())
         messages.clear()
 
         openFromContents("Seção 3")
@@ -123,5 +154,45 @@ class TextReaderUnreadableSectionTest {
             message is ReaderMessage.Relocated && message.section == 2
         }
         assertNotNull("Expected relocate to section 3; messages seen: $seen", relocated)
+    }
+
+    @Test
+    fun `dado um livro sem o capítulo do meio quando tento abri-lo pelo sumário então a página anterior continua utilizável o aviso aparece e próximo capítulo vai ao seguinte`() {
+        openBook(EpubFixtures.missingSection(), "missing-section.epub")
+        messages.clear()
+
+        openFromContents("Seção 2")
+
+        val noticeText = compose.activity.getString(R.string.reader_section_failed)
+        val fatalText = compose.activity.getString(R.string.reader_failed)
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText(noticeText).fetchSemanticsNodes().isNotEmpty() ||
+                compose.onAllNodesWithText(fatalText).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(fatalText).assertDoesNotExist()
+        compose.onNodeWithText(noticeText).assertExists()
+
+        val noticeNode = compose.onNodeWithText(noticeText).fetchSemanticsNode()
+        val liveRegion = generateSequence(noticeNode) { it.parent }
+            .mapNotNull { it.config.getOrNull(SemanticsProperties.LiveRegion) }
+            .firstOrNull()
+        assertNotNull("Expected TalkBack live region on non-blocking notice", liveRegion)
+
+        val keptText = visibleText()
+        assertTrue("Expected previous section to remain on screen, got: ${keptText.take(200)}", "Seção 1" in keptText)
+
+        messages.clear()
+        val nextChapter = compose.activity.getString(R.string.reader_next_chapter)
+        compose.onNodeWithContentDescription(nextChapter).assertIsEnabled().performClick()
+
+        val relocated = awaitMessage { message ->
+            if (message is ReaderMessage.Failed) {
+                throw AssertionError("Unexpected fatal failure when stepping past unreadable chapter: $message; messages seen: $seen")
+            }
+            message is ReaderMessage.Relocated && message.section == 2
+        }
+        assertNotNull("Expected Next chapter to land on section 3 after the missing chapter; messages seen: $seen", relocated)
+        val nextText = visibleText()
+        assertTrue("Expected section 3 text on screen, got: ${nextText.take(200)}", "Seção 3" in nextText)
     }
 }

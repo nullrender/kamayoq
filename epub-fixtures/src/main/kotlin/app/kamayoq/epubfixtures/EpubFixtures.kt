@@ -253,6 +253,24 @@ object EpubFixtures {
         return corruptLocalHeader(epub, "OEBPS/s2.xhtml")
     }
 
+    /**
+     * EPUB 3 with three sections in the spine and table of contents whose middle entry
+     * (`OEBPS/s2.xhtml`) is missing from the ZIP archive: the first and third sections read
+     * normally, while trying to open the second fails because its file is absent.
+     */
+    fun missingSection(): ByteArray {
+        val sections = (1..3).map { number ->
+            Section("s$number.xhtml", "Seção $number", paragraphs(number, 4))
+        }
+        val manifest = """<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>""" + "\n" + sectionItems(sections)
+        val modified = """<meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>"""
+        return zipped(
+            sections.filterNot { it.file == "s2.xhtml" },
+            PACKAGE to packageDocument("3.0", "Capítulo ausente", modified, manifest, "<spine>", sections),
+            "OEBPS/nav.xhtml" to nav(sections.map { TocItem(it.title, it.file) }),
+        )
+    }
+
     /** One section with a link out and a `javascript:` link, each large enough to touch on screen. */
     fun links(): ByteArray {
         val body = listOf(

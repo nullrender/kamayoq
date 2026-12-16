@@ -147,6 +147,8 @@
     <string name="reader_missing">This chapter\'s file is no longer in the folder.</string>
     <!-- When the chapter could not be opened for another reason. -->
     <string name="reader_failed">Couldn\'t open this chapter.</string>
+    <!-- When a chapter inside an already-open book cannot be opened; the previous page stays usable. -->
+    <string name="reader_section_failed">Couldn\'t open that chapter. You can keep reading.</string>
     <!-- When the chapter has no image that can be shown. -->
     <string name="reader_no_pages">This chapter has no images to show.</string>
     <!-- In place of one image of the chapter that cannot be shown. -->

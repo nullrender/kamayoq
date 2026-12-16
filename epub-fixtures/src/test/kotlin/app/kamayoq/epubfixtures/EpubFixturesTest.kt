@@ -50,6 +50,7 @@ class EpubFixturesTest {
             EpubFixtures.hostile(),
             EpubFixtures.links(),
             EpubFixtures.fixedLayout(),
+            EpubFixtures.missingSection(),
             EpubFixtures.positions(),
             EpubFixtures.shortLeadPositions(),
             EpubFixtures.positionsCompiled(),
@@ -276,6 +277,20 @@ class EpubFixturesTest {
         } finally {
             file.delete()
         }
+    }
+
+    @Test
+    fun `dado o livro com capítulo ausente, então o sumário e o spine listam três seções mas o arquivo do meio falta no ZIP`() {
+        val bytes = EpubFixtures.missingSection()
+        assertContentEquals(bytes, EpubFixtures.missingSection())
+        val entries = entriesOf(bytes)
+        val names = entries.map { it.zip.name }.toSet()
+
+        assertEquals(3, Regex("<itemref ").findAll(entries.text("OEBPS/content.opf")).count())
+        assertContains(entries.text("OEBPS/nav.xhtml"), """href="s2.xhtml"""")
+        assertContains(entries.text("OEBPS/s1.xhtml"), "Seção 1")
+        assertContains(entries.text("OEBPS/s3.xhtml"), "Seção 3")
+        assertFalse("OEBPS/s2.xhtml" in names)
     }
 
     @Test
