@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
@@ -94,6 +95,31 @@ class WorkStateTest {
     private fun openStates(current: ReadingState?) {
         compose.onNode(hasContentDescription(app.getString(R.string.state_button_label, name(current)))).performClick()
         waitFor(app.getString(R.string.state_sheet_title))
+    }
+
+    private fun markAllReadFromMenu() {
+        compose.onNode(hasContentDescription(app.getString(R.string.more_options))).performClick()
+        waitFor(app.getString(R.string.mark_all_read))
+        compose.onNode(hasText(app.getString(R.string.mark_all_read))).performClick()
+    }
+
+    // Material 3 accessibility: a snackbar with an action must not auto-dismiss while untouched.
+    private fun passThirtySeconds() {
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.mainClock.advanceTimeBy(30_000L)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        compose.waitForIdle()
+    }
+
+    private fun assertUndoNoticeStays(notice: String) {
+        waitFor(notice)
+        passThirtySeconds()
+        compose.onNode(hasText(notice)).assertIsDisplayed()
+        compose.onNode(hasText(app.getString(R.string.undo)) and hasClickAction()).assertIsDisplayed()
     }
 
     @Test
@@ -267,5 +293,72 @@ class WorkStateTest {
         compose.onNode(hasText("Gantz")).performClick()
 
         waitFor(app.getString(R.string.all_read))
+    }
+
+    @Test
+    fun `dado o aviso de estado escolhido com Desfazer na Obra, quando passam 30 segundos sem toque, então o aviso continua na tela`() {
+        openWork("Sakamoto Days")
+        openStates(null)
+        tap(name(ReadingState.READING))
+
+        assertUndoNoticeStays(app.getString(R.string.state_changed, name(ReadingState.READING)))
+    }
+
+    @Test
+    fun `dado o aviso de que mudou sozinho com Desfazer na Obra, quando passam 30 segundos sem toque, então o aviso continua na tela`() {
+        openWork("Sakamoto Days")
+        readInReader("Sakamoto Days")
+
+        assertUndoNoticeStays(app.getString(R.string.state_auto_notice, name(ReadingState.READING)))
+    }
+
+    @Test
+    fun `dado o aviso de marcação com Desfazer na Obra, quando passam 30 segundos sem toque, então o aviso continua na tela`() {
+        openWork("Sakamoto Days")
+        markAllReadFromMenu()
+
+        assertUndoNoticeStays(app.resources.getQuantityString(R.plurals.marked_read, 1, 1))
+    }
+
+    @Test
+    fun `dado um aviso sem ação na Obra, quando passam 30 segundos sem toque, então o aviso some sozinho`() {
+        openWork("Sakamoto Days")
+        val work = workId("Sakamoto Days")
+        app.store.markRead(work, app.store.chapters(work).map { it.id }, Instant.now())
+        markAllReadFromMenu()
+        val notice = app.getString(R.string.marked_nothing)
+        waitFor(notice)
+
+        passThirtySeconds()
+
+        assertEquals(0, compose.onAllNodes(hasText(notice)).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `dado o aviso de estado escolhido com Desfazer na Obra, quando outro estado é escolhido, então o aviso novo aparece logo e o anterior some`() {
+        openWork("Sakamoto Days")
+        openStates(null)
+        tap(name(ReadingState.READING))
+        val first = app.getString(R.string.state_changed, name(ReadingState.READING))
+        waitUntilGone(app.getString(R.string.state_sheet_title))
+        waitFor(name(ReadingState.READING))
+        waitFor(first)
+
+        openStates(ReadingState.READING)
+        tap(name(ReadingState.WANT_TO_READ))
+        waitUntilGone(app.getString(R.string.state_sheet_title))
+        waitFor(name(ReadingState.WANT_TO_READ))
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.mainClock.advanceTimeBy(1_000L)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        compose.waitForIdle()
+
+        val second = app.getString(R.string.state_changed, name(ReadingState.WANT_TO_READ))
+        compose.onNode(hasText(second)).assertIsDisplayed()
+        assertEquals(0, compose.onAllNodes(hasText(first)).fetchSemanticsNodes().size)
     }
 }

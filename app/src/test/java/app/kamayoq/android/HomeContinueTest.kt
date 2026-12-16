@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -94,6 +95,25 @@ class HomeContinueTest {
 
     private val heading get() = app.getString(R.string.home_continue_title)
     private val continueCap1 get() = app.getString(R.string.home_continue, "Cap. 1")
+
+    // Material 3 accessibility: a snackbar with an action must not auto-dismiss while untouched.
+    private fun passThirtySeconds() {
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.mainClock.advanceTimeBy(30_000L)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        compose.waitForIdle()
+    }
+
+    private fun assertUndoNoticeStays(notice: String) {
+        waitFor(notice)
+        passThirtySeconds()
+        compose.onNode(hasText(notice)).assertIsDisplayed()
+        compose.onNode(hasText(app.getString(R.string.undo)) and hasClickAction()).assertIsDisplayed()
+    }
 
     @Test
     fun `dado duas obras em Lendo, quando abro o Início, então a lida há 2 h está no cartão com o lugar, o tempo e Continuar, e a outra na faixa`() {
@@ -275,5 +295,37 @@ class HomeContinueTest {
         waitFor(heading)
         compose.waitForIdle()
         assertEquals(0, count(autoNotice(ReadingState.READING)))
+    }
+
+    @Test
+    fun `dado o aviso de que mudou sozinho com Desfazer no Início, quando passam 30 segundos sem toque, então o aviso continua na tela`() {
+        folderRead()
+        readAgo("Sakamoto Days", Duration.ofMinutes(130), state = null)
+        showHome()
+        waitFor(continueCap1)
+        readFromHome("Sakamoto Days")
+
+        assertUndoNoticeStays(autoNotice(ReadingState.READING))
+    }
+
+    @Test
+    fun `dado o aviso de marcação com Desfazer no Início, quando passam 30 segundos sem toque, então o aviso continua na tela`() {
+        val twoChapters = FolderInMemory(app, listOf("Sakamoto Days")).apply {
+            moreChapters = mapOf("Sakamoto Days" to listOf("Cap. 2.cbz"))
+        }
+        val cap1 = "Comics/Sakamoto Days/Cap. 1.cbz"
+        val cap2 = "Comics/Sakamoto Days/Cap. 2.cbz"
+        val now = Instant.now()
+        app.store.importLocal(twoChapters.tree.toString(), FolderConvention.read(listOf(cap1)), mapOf(cap1 to FileStamp(10, 1)), at = now.minus(Duration.ofDays(3)))
+        app.store.setReadingState(workId("Sakamoto Days"), ReadingState.READING)
+        app.store.importLocal(twoChapters.tree.toString(), FolderConvention.read(listOf(cap1, cap2)), listOf(cap1, cap2).associateWith { FileStamp(10, 1) }, at = now.minus(Duration.ofMinutes(130)))
+        compose.setContent { LibraryApp(app.store, twoChapters, app.opening, app.backups, app.kavita, app.kavitaSync, "test-device", app.restores) }
+        waitFor(app.getString(R.string.home_arrived_title))
+        waitFor("Sakamoto Days")
+        compose.onNode(hasContentDescription(app.getString(R.string.home_arrived_show, "Sakamoto Days"))).performClick()
+        waitFor("Cap. 2")
+        compose.onNode(hasContentDescription(app.getString(R.string.home_mark_read, "Cap. 2"))).performClick()
+
+        assertUndoNoticeStays(app.resources.getQuantityString(R.plurals.marked_read, 1, 1))
     }
 }
