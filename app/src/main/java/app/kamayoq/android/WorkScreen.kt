@@ -169,7 +169,7 @@ internal fun WorkScreen(
             stateVersion++
             val message = if (picked == null) resources.getString(R.string.state_cleared)
             else resources.getString(R.string.state_changed, resources.getString(stateName(picked)))
-            val answer = notices.showSnackbar(message, actionLabel = resources.getString(R.string.undo), duration = SnackbarDuration.Long)
+            val answer = notices.showUndoNotice(message, resources.getString(R.string.undo))
             if (answer == SnackbarResult.ActionPerformed) {
                 withContext(Dispatchers.IO) { store.setReadingState(workId, before) }
                 stateVersion++
@@ -193,7 +193,7 @@ internal fun WorkScreen(
             onNoticed()
             scope.launch {
                 val message = resources.getString(R.string.state_auto_notice, resources.getString(stateName(loaded.state)))
-                val answer = notices.showSnackbar(message, actionLabel = resources.getString(R.string.undo), duration = SnackbarDuration.Long)
+                val answer = notices.showUndoNotice(message, resources.getString(R.string.undo))
                 if (answer == SnackbarResult.ActionPerformed) undoAutomatic()
             }
         }
@@ -211,15 +211,15 @@ internal fun WorkScreen(
             }
             // Nothing to undo when no mark changed: the notice says so, with no Undo.
             if (change.changed == 0) {
+                notices.currentSnackbarData?.dismiss()
                 notices.showSnackbar(resources.getString(R.string.marked_nothing), duration = SnackbarDuration.Long)
                 return@launch
             }
             marked++
             stateVersion++
-            val answer = notices.showSnackbar(
+            val answer = notices.showUndoNotice(
                 resources.getQuantityString(message, change.changed, change.changed),
-                actionLabel = resources.getString(R.string.undo),
-                duration = SnackbarDuration.Long,
+                resources.getString(R.string.undo),
             )
             if (answer == SnackbarResult.ActionPerformed) {
                 withContext(Dispatchers.IO) { store.undoMarks(change) }
@@ -229,7 +229,10 @@ internal fun WorkScreen(
         }
     }
     fun notify(message: String) {
-        scope.launch { notices.showSnackbar(message, duration = SnackbarDuration.Long) }
+        scope.launch {
+            notices.currentSnackbarData?.dismiss()
+            notices.showSnackbar(message, duration = SnackbarDuration.Long)
+        }
     }
     // Only what is not on the device yet goes in; asking for what is there says so and does nothing.
     fun download(rows: List<ChapterRow>) {

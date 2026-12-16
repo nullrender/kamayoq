@@ -381,11 +381,7 @@ fun LibraryApp(
             // Launched on the screen's scope so a navigation or state change does not cancel the notice.
             scope.launch {
                 val message = homeResources.getString(R.string.state_auto_notice, homeResources.getString(stateName(loaded.state)))
-                val answer = homeNotices.showSnackbar(
-                    message,
-                    actionLabel = homeResources.getString(R.string.undo),
-                    duration = SnackbarDuration.Long,
-                )
+                val answer = homeNotices.showUndoNotice(message, homeResources.getString(R.string.undo))
                 if (answer == SnackbarResult.ActionPerformed) {
                     withContext(Dispatchers.IO) { store.undoAutomatic(work) }
                     progressVersion++
@@ -402,10 +398,9 @@ fun LibraryApp(
             progressVersion++
             if (change.changed == 0) return@launch
             show(withContext(Dispatchers.IO) { readRows() })
-            val answer = homeNotices.showSnackbar(
+            val answer = homeNotices.showUndoNotice(
                 homeResources.getQuantityString(R.plurals.marked_read, change.changed, change.changed),
-                actionLabel = homeResources.getString(R.string.undo),
-                duration = SnackbarDuration.Long,
+                homeResources.getString(R.string.undo),
             )
             if (answer == SnackbarResult.ActionPerformed) {
                 withContext(Dispatchers.IO) { store.undoMarks(change) }
@@ -417,6 +412,7 @@ fun LibraryApp(
     fun downloadFromHome(work: String, chapter: StoredChapter) {
         scope.launch {
             val (count, here) = withContext(Dispatchers.IO) { kavitaSync.download(work, listOf(chapter)) to kavitaSync.isDownloaded(chapter) }
+            homeNotices.currentSnackbarData?.dismiss()
             homeNotices.showSnackbar(homeDownloadNotice(homeResources, count, here), duration = SnackbarDuration.Long)
         }
     }
@@ -630,6 +626,21 @@ fun LibraryApp(
 
 /** For a message that appears or changes by itself: TalkBack reads it out. */
 internal fun Modifier.announced(): Modifier = semantics { liveRegion = LiveRegionMode.Polite }
+
+/**
+ * Shows a notice with Undo until the person acts on it or closes it: a timed notice with an action
+ * can disappear before someone using TalkBack or reading slowly reaches it. Dismisses any notice
+ * already on screen so the new one is not held behind an indefinite one.
+ */
+internal suspend fun SnackbarHostState.showUndoNotice(message: String, undoLabel: String): SnackbarResult {
+    currentSnackbarData?.dismiss()
+    return showSnackbar(
+        message = message,
+        actionLabel = undoLabel,
+        withDismissAction = true,
+        duration = SnackbarDuration.Indefinite,
+    )
+}
 
 /** The chapters new at the visit of [workId]'s page, with when each arrived. */
 internal data class WorkNews(val workId: String?, val chapters: Map<String, Instant>) {
