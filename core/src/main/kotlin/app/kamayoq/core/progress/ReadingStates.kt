@@ -66,6 +66,19 @@ object ReadingStates {
         return ReadingState.COMPLETED.takeIf { finished }
     }
 
+    /**
+     * Whether the end block offers "Mark as Completed": only on the last chapter or volume, when
+     * the work is not Completed yet and the app cannot set Completed by itself (any book, an
+     * unknown publication such as a local work, or a Cancelled publication). A series still
+     * ongoing, on hiatus, or Completed at the source does not offer it.
+     */
+    fun offerMarkCompleted(
+        state: ReadingState?,
+        type: WorkType,
+        publication: Publication,
+        isLast: Boolean,
+    ): Boolean = false
+
     // A book is one long reading unit: a chapter's end would come too late, so it counts how far in.
     private fun bookAdvanced(chapterId: String, after: ChapterProgress, mark: StateMark?, threshold: Int): Boolean {
         val fraction = (after.position as? TextPosition)?.fraction?.value ?: return false

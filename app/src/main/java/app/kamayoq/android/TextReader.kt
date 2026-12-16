@@ -112,6 +112,7 @@ fun TextReader(
     onOpenWorkChapter: ((String) -> Unit)? = null,
     pagesHint: Boolean = false,
     onPagesHintSeen: () -> Unit = {},
+    onMarkCompleted: (() -> Unit)? = null,
 ) {
     val save by rememberUpdatedState(onSave)
     val session = remember(reading) { WholeText(reading) { save(it) } }
@@ -120,7 +121,7 @@ fun TextReader(
         chapterOf = { chapter }, onPreviousChapter = onPreviousChapter, onNextChapter = onNextChapter,
         settings = settings, onSettings = onSettings, onFlow = onFlow,
         chapterRows = chapterRows, chapterIdOf = { chapterId }, onOpenWorkChapter = onOpenWorkChapter,
-        pagesHint = pagesHint, onPagesHintSeen = onPagesHintSeen,
+        pagesHint = pagesHint, onPagesHintSeen = onPagesHintSeen, onMarkCompleted = onMarkCompleted,
     )
 }
 
@@ -156,6 +157,7 @@ fun TextReader(
     fileChapterOf: (String) -> Int? = { null },
     pagesHint: Boolean = false,
     onPagesHintSeen: () -> Unit = {},
+    onMarkCompleted: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     // Checked before any WebView is made: below the floor the fork fails later, with no clear reason.
@@ -341,7 +343,7 @@ fun TextReader(
                     },
                 )
             }
-            if (atEnd) EndOfText(end, onTap = { handleTap(it) })
+            if (atEnd) EndOfText(end, onTap = { handleTap(it) }, onMarkCompleted = onMarkCompleted)
             }
             TextReaderFooter(look.footer, progress, shown.colors)
         }
@@ -495,7 +497,7 @@ fun TextReader(
  * offers the next one, with the Strip's own words.
  */
 @Composable
-private fun EndOfText(end: TextEnd, onTap: (Double) -> Unit) {
+private fun EndOfText(end: TextEnd, onTap: (Double) -> Unit, onMarkCompleted: (() -> Unit)? = null) {
     val tap by rememberUpdatedState(onTap)
     Box(
         modifier = Modifier

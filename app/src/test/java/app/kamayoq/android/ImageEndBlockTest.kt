@@ -1,11 +1,13 @@
 package app.kamayoq.android
 
+import android.provider.DocumentsContract
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -22,15 +24,34 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
+import app.kamayoq.core.kavita.ImportedChapter
+import app.kamayoq.core.kavita.ImportedWork
+import app.kamayoq.core.library.ChapterFormat
+import app.kamayoq.core.library.FileStamp
+import app.kamayoq.core.library.FolderConvention
+import app.kamayoq.core.library.Publication
+import app.kamayoq.core.library.PublicationStatus
+import app.kamayoq.core.library.UnitKind
+import app.kamayoq.core.library.WorkDetails
+import app.kamayoq.core.library.WorkType
 import app.kamayoq.core.progress.ChapterProgress
+import app.kamayoq.core.progress.ReadingState
 import app.kamayoq.core.reader.ImageMode
+import app.kamayoq.data.StoredReadingState
+import app.kamayoq.data.kavita.KavitaChapterFile
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 
 // Slice 6 of the v1 interface: the block after a chapter's last image (DESIGN, "Leitor de imagem", 5).
 @RunWith(RobolectricTestRunner::class)
@@ -48,7 +69,12 @@ class ImageEndBlockTest {
     )
 
     /** One image in Pages, so a touch on the right reaches the block. */
-    private fun atTheEnd(next: String?, onNext: () -> Unit = {}, onBack: () -> Unit = {}) {
+    private fun atTheEnd(
+        next: String?,
+        onNext: () -> Unit = {},
+        onBack: () -> Unit = {},
+        onMarkCompleted: (() -> Unit)? = null,
+    ) {
         val chapter = OpenedChapter("c2", listOf(PageImage(100, 150) { ByteArrayInputStream(ByteArray(0)) }), ChapterProgress.NEVER_OPENED) {}
         compose.setContent {
             ImageReader(
@@ -57,11 +83,23 @@ class ImageEndBlockTest {
                 chapterRows = rows,
                 chapterName = "Capítulo 2",
                 workTitle = "Teto x Egen",
+                onMarkCompleted = onMarkCompleted,
             )
         }
         compose.onRoot().performTouchInput { click(Offset(width * 0.9f, height / 2f)) }
         compose.waitForIdle()
     }
+
+    private fun onePageCbz(): ByteArray = ByteArrayOutputStream().apply {
+        ZipOutputStream(this).use { zip ->
+            zip.putNextEntry(ZipEntry("01.png"))
+            zip.write(byteArrayOf(0))
+            zip.closeEntry()
+        }
+    }.toByteArray()
+
+    private fun waitFor(label: String) =
+        compose.waitUntil(30_000) { compose.onAllNodes(hasText(label)).fetchSemanticsNodes().isNotEmpty() }
 
     @Test
     fun `dado o fim de um capítulo com outro depois, então o bloco diz qual terminou e qual vem, e o botão abre o próximo`() {
@@ -146,5 +184,87 @@ class ImageEndBlockTest {
         val previous = compose.onNodeWithContentDescription(text(R.string.reader_previous_chapter)).fetchSemanticsNode().boundsInRoot
         val barsTop = minOf(bars.top, previous.top)
         assertTrue("Button ends at ${button.bottom}, bars start at $barsTop", button.bottom <= barsTop)
+    }
+
+    @Test
+    fun `dado o último capítulo disponível com oferta de Marcar como Lido, então o botão aparece e tocar chama a ação`() {
+        var marked = false
+        atTheEnd(null, onMarkCompleted = { marked = true })
+
+        compose.onNodeWithText(text(R.string.mark_completed)).assertIsDisplayed().performClick()
+
+        assertTrue(marked)
+    }
+
+    @Test
+    fun `dado o último capítulo disponível sem oferta de Marcar como Lido, então o botão não aparece`() {
+        atTheEnd(null, onMarkCompleted = null)
+
+        compose.onNodeWithText(text(R.string.mark_completed)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `dado um capítulo que não é o último, mesmo com a ação passada, então Marcar como Lido não aparece`() {
+        atTheEnd("Capítulo 3", onMarkCompleted = {})
+
+        compose.onNodeWithText(text(R.string.mark_completed)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `dado um quadrinho local aberto no último capítulo, quando chega ao bloco de fim e toco em Marcar como Lido, então a obra fica em Lido como escolha da pessoa e Desfazer volta ao estado anterior`() {
+        val folder = FolderInMemory(app, listOf("Gantz"))
+        val path = "Comics/Gantz/Cap. 1.cbz"
+        app.store.importLocal(folder.tree.toString(), FolderConvention.read(listOf(path)), mapOf(path to FileStamp(10, 1)))
+        val work = app.store.works().single { it.title == "Gantz" }
+        val chapter = app.store.chapters(work.id).single()
+        app.store.setReadingState(work.id, ReadingState.READING)
+        shadowOf(app.contentResolver).registerInputStream(
+            DocumentsContract.buildDocumentUriUsingTree(folder.tree, "Gantz/cap"),
+            ByteArrayInputStream(onePageCbz()),
+        )
+        val opening = ChapterOpening(app, folder, app.store, app.kavitaSync::chapterFile)
+        compose.setContent {
+            ReaderHost(app.store, opening, app.kavitaSync, folder.tree, "test-device", work.id, chapter.id, onOpenChapter = {}, onBack = {})
+        }
+        compose.waitUntil(30_000) { compose.onAllNodes(hasScrollToIndexAction()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+        compose.onNode(hasScrollToIndexAction()).performTouchInput { swipeUp() }
+        waitFor(text(R.string.reader_image_last_available))
+
+        compose.onNodeWithText(text(R.string.mark_completed)).assertIsDisplayed().performClick()
+
+        compose.waitUntil(10_000) { app.store.readingState(work.id) == StoredReadingState(ReadingState.COMPLETED, null) }
+        assertEquals(StoredReadingState(ReadingState.COMPLETED, null), app.store.readingState(work.id))
+        waitFor(text(R.string.state_changed, text(R.string.state_completed)))
+        compose.onNodeWithText(text(R.string.mark_completed)).assertDoesNotExist()
+
+        compose.onNodeWithText(text(R.string.undo)).performClick()
+
+        compose.waitUntil(10_000) { app.store.readingState(work.id) == StoredReadingState(ReadingState.READING, null) }
+        waitFor(text(R.string.mark_completed))
+    }
+
+    @Test
+    fun `dado uma série em andamento do Kavita aberta no último capítulo, quando chega ao bloco de fim, então Marcar como Lido não aparece`() {
+        val remoteChapter = ImportedChapter("91", "Cap. 1", UnitKind.CHAPTER, 1.0, ChapterFormat.ARCHIVE, "1|100", 1, "Cap. 1.cbz", 7)
+        app.store.importKavita(
+            "server-1",
+            listOf(ImportedWork("12", "Sakamoto Days", WorkType.COMICS, null, 2, listOf(remoteChapter), WorkDetails(emptyList(), "", emptyList(), Publication(PublicationStatus.ONGOING, 0)))),
+        )
+        val work = app.store.works().single { it.title == "Sakamoto Days" }
+        val chapter = app.store.chapters(work.id).single()
+        app.store.setReadingState(work.id, ReadingState.READING)
+        val file = File(app.cacheDir, "ongoing.cbz").apply { writeBytes(onePageCbz()) }
+        val folder = FolderInMemory(app, emptyList()).apply { chosen = false }
+        val opening = ChapterOpening(app, folder, app.store, { _, _ -> KavitaChapterFile(file, outdated = false) })
+        compose.setContent {
+            ReaderHost(app.store, opening, app.kavitaSync, null, "test-device", work.id, chapter.id, onOpenChapter = {}, onBack = {})
+        }
+        compose.waitUntil(30_000) { compose.onAllNodes(hasScrollToIndexAction()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+        compose.onNode(hasScrollToIndexAction()).performTouchInput { swipeUp() }
+        waitFor(text(R.string.reader_image_last_available))
+
+        compose.onNodeWithText(text(R.string.mark_completed)).assertDoesNotExist()
     }
 }

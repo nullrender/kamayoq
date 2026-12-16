@@ -1,6 +1,9 @@
 package app.kamayoq.android
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -14,6 +17,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.kamayoq.core.progress.ChapterProgress
 import app.kamayoq.core.progress.ReadMarkSource
+import app.kamayoq.core.progress.ReadingState
 import app.kamayoq.core.progress.TextPosition
 import app.kamayoq.core.reader.EpubArchive
 import app.kamayoq.core.reader.ReaderMessage
@@ -47,6 +51,8 @@ class TextReaderEndTest {
     private val messages = LinkedBlockingQueue<ReaderMessage>()
     private val saves = CopyOnWriteArrayList<ChapterProgress>()
     private val seen = CopyOnWriteArrayList<String>()
+    private var offerMarkCompleted by mutableStateOf(false)
+    private var state by mutableStateOf<ReadingState?>(ReadingState.READING)
 
     @Before
     fun openBook() {
@@ -65,6 +71,11 @@ class TextReaderEndTest {
                 },
                 onSettings = {},
                 onFlow = {},
+                onMarkCompleted = if (offerMarkCompleted && state != ReadingState.COMPLETED) {
+                    { state = ReadingState.COMPLETED }
+                } else {
+                    null
+                },
             )
         }
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60)
@@ -233,5 +244,17 @@ class TextReaderEndTest {
         var visibility = View.INVISIBLE
         compose.runOnUiThread { visibility = checkNotNull(compose.activity.window.decorView.findWebView()).visibility }
         assertEquals("The last page did not become visible again", View.VISIBLE, visibility)
+    }
+
+    @Test
+    fun `dado o livro curto lido até o bloco de fim então aparece Marcar como Lido e tocar põe a obra em Lido`() {
+        offerMarkCompleted = true
+        readToTheEnd()
+
+        compose.onNodeWithText(compose.activity.getString(R.string.mark_completed)).performClick()
+        compose.waitForIdle()
+
+        assertEquals(ReadingState.COMPLETED, state)
+        compose.onNodeWithText(compose.activity.getString(R.string.mark_completed)).assertDoesNotExist()
     }
 }

@@ -100,6 +100,7 @@ fun ImageReader(
     workTitle: String? = null,
     rightToLeftHint: Boolean = false,
     onRightToLeftHintSeen: () -> Unit = {},
+    onMarkCompleted: (() -> Unit)? = null,
 ) {
     // Kept with the screen's saved state: a screen made again (the phone turned) goes on with this
     // opening, at its place and with what it counted, instead of a new opening from the saved progress.
@@ -175,7 +176,15 @@ fun ImageReader(
             val bottomInset = if (showControls) with(LocalDensity.current) { controlsHeight.toDp() } else 0.dp
             val sought = { seek = null }
             val end: @Composable () -> Unit = {
-                ImageEndBlock(chapterName, workTitle, nextChapterName, onNext, chapterRows?.let { { chaptersOpen = true } }, onBack)
+                ImageEndBlock(
+                    chapterName,
+                    workTitle,
+                    nextChapterName,
+                    onNext,
+                    chapterRows?.let { { chaptersOpen = true } },
+                    onBack,
+                    onMarkCompleted = onMarkCompleted,
+                )
             }
             // A new mode lays the chapter out again from the image on screen, not from where it opened.
             key(mode) {

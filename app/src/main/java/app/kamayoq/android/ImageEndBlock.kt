@@ -38,6 +38,7 @@ internal fun ImageEndBlock(
     onChapters: (() -> Unit)?,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onMarkCompleted: (() -> Unit)? = null,
 ) {
     val palette = LocalPalette.current
     // The configuration's language, which the screen follows when the person changes it.
