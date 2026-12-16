@@ -1,6 +1,10 @@
 package app.kamayoq.core.home
 
+import app.kamayoq.core.progress.ChapterProgress
+import app.kamayoq.core.progress.ReadMark
+import app.kamayoq.core.progress.ReadMarkSource
 import app.kamayoq.core.progress.ReadingState
+import app.kamayoq.core.progress.StripPosition
 import java.time.Duration
 import java.time.Instant
 import kotlin.test.Test
@@ -161,6 +165,112 @@ class HomeTest {
         val result = Home.continueReading((1..8).map { ReadingWork("w$it", ReadingState.READING, hoursAgo(it.toLong())) })
 
         assertEquals((1..6).map { "w$it" }, result)
+    }
+
+    private fun readToEnd(at: Instant) = ChapterProgress(
+        readMark = ReadMark(at, ReadMarkSource.READ_TO_END),
+        position = StripPosition(20, 20, at, "phone-a"),
+        completeReads = 1,
+    )
+
+    private fun markedRead(at: Instant) = ChapterProgress(
+        readMark = ReadMark(at, ReadMarkSource.PERSON),
+        position = null,
+        completeReads = 0,
+    )
+
+    @Test
+    fun `dado uma obra em Lendo com todos os capítulos lidos e a posição no fim do último, então ela não aparece no Continuar lendo`() {
+        val chapters = listOf(
+            ChapterReading("c1", readToEnd(hoursAgo(5))),
+            ChapterReading("c2", readToEnd(hoursAgo(2))),
+        )
+        val result = Home.continueReading(
+            listOf(
+                ReadingWork(
+                    workId = "caught-up",
+                    state = ReadingState.READING,
+                    lastReadAt = hoursAgo(2),
+                    lastMarkedAt = hoursAgo(2),
+                    chapters = chapters,
+                    resumeId = "c2",
+                ),
+            ),
+        )
+
+        assertEquals(emptyList(), result)
+    }
+
+    @Test
+    fun `dado uma obra em dia, quando chega um capítulo novo, então ela volta a aparecer no Continuar lendo e em Chegou`() {
+        val read = listOf(
+            ChapterReading("c1", readToEnd(hoursAgo(5))),
+            ChapterReading("c2", readToEnd(hoursAgo(2))),
+        )
+        val caughtUp = ReadingWork(
+            workId = "sakamoto",
+            state = ReadingState.READING,
+            lastReadAt = hoursAgo(2),
+            lastMarkedAt = hoursAgo(2),
+            chapters = read,
+            resumeId = "c2",
+        )
+        assertEquals(emptyList(), Home.continueReading(listOf(caughtUp)))
+
+        val withNew = caughtUp.copy(chapters = read + ChapterReading("c3", ChapterProgress.NEVER_OPENED))
+        val arrived = Home.arrived(
+            listOf(
+                work("sakamoto", ReadingState.READING, lastVisit = hoursAgo(3), ArrivedChapter("c3", hoursAgo(1), read = false)),
+            ),
+        )
+
+        assertEquals(listOf("sakamoto"), arrived.map { it.workId })
+        assertEquals(listOf("sakamoto"), Home.continueReading(listOf(withNew)))
+    }
+
+    // "Caught up" needs the position at the end of the last chapter: a work with marks only keeps
+    // entering Continue reading (decided on 22/11/2026, before the caught-up rule).
+    @Test
+    fun `dado uma obra em Lendo só com marcas, sem posição, e todos os capítulos lidos, então ela continua no Continuar lendo`() {
+        val chapters = listOf(
+            ChapterReading("c1", markedRead(hoursAgo(2))),
+            ChapterReading("c2", markedRead(hoursAgo(2))),
+        )
+        val result = Home.continueReading(
+            listOf(
+                ReadingWork(
+                    workId = "marked-all",
+                    state = ReadingState.READING,
+                    lastReadAt = null,
+                    lastMarkedAt = hoursAgo(2),
+                    chapters = chapters,
+                ),
+            ),
+        )
+
+        assertEquals(listOf("marked-all"), result)
+    }
+
+    @Test
+    fun `dado uma obra em Lendo com um capítulo ainda não lido, então ela continua aparecendo no Continuar lendo`() {
+        val chapters = listOf(
+            ChapterReading("c1", readToEnd(hoursAgo(5))),
+            ChapterReading("c2", ChapterProgress.NEVER_OPENED),
+        )
+        val result = Home.continueReading(
+            listOf(
+                ReadingWork(
+                    workId = "ongoing",
+                    state = ReadingState.READING,
+                    lastReadAt = hoursAgo(5),
+                    lastMarkedAt = hoursAgo(5),
+                    chapters = chapters,
+                    resumeId = "c1",
+                ),
+            ),
+        )
+
+        assertEquals(listOf("ongoing"), result)
     }
 
     @Test

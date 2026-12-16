@@ -4,6 +4,8 @@ import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import app.kamayoq.core.library.FileStamp
 import app.kamayoq.core.library.FolderConvention
 import app.kamayoq.core.progress.ChapterProgress
+import app.kamayoq.core.progress.ReadMark
+import app.kamayoq.core.progress.ReadMarkSource
 import app.kamayoq.core.progress.ReadingState
 import app.kamayoq.core.progress.StripPosition
 import java.time.Instant
@@ -39,6 +41,13 @@ class HomeStoreTest {
     private fun readUpTo(title: String, name: String, page: Int, at: Instant) {
         store.saveProgress(chapter(title, name).id, ChapterProgress(null, StripPosition(page, 20, at, "phone-a"), 0))
         store.setReadingState(work(title).id, ReadingState.READING)
+    }
+
+    private fun readToEnd(title: String, name: String, at: Instant) {
+        store.saveProgress(
+            chapter(title, name).id,
+            ChapterProgress(ReadMark(at, ReadMarkSource.READ_TO_END), StripPosition(20, 20, at, "phone-a"), 1),
+        )
     }
 
     private val folder = arrayOf(
@@ -102,6 +111,21 @@ class HomeStoreTest {
         store.setReadingState(work("Gantz").id, ReadingState.ON_HOLD)
 
         assertEquals(emptyList(), store.home().continueReading)
+    }
+
+    @Test
+    fun `dado uma obra lida até o fim do último capítulo pelo leitor, então ela sai de Continuar lendo e volta quando chega um capítulo novo`() {
+        read(first, *folder)
+        readToEnd("Sakamoto Days", "Cap. 001", later)
+        readToEnd("Sakamoto Days", "Cap. 002", later.plusSeconds(60))
+
+        assertEquals(emptyList(), store.home().continueReading)
+
+        read(latest, *folder, "Comics/Sakamoto Days/Cap. 003.cbz")
+
+        val item = store.home().continueReading.single()
+        assertEquals("Sakamoto Days", item.work.title)
+        assertEquals("Cap. 003", item.target.name)
     }
 
     @Test

@@ -18,9 +18,17 @@ data class ArrivedGroup(val workId: String, val count: Int, val shown: List<Arri
 
 /**
  * A work and the moment its reading last moved, null when nothing of it was opened, and the last
- * read mark put on any of its chapters, null for none.
+ * read mark put on any of its chapters, null for none. [chapters] are its present chapters in
+ * reading order and [resumeId] is the chapter it reopens in, null when nothing was opened.
  */
-data class ReadingWork(val workId: String, val state: ReadingState?, val lastReadAt: Instant?, val lastMarkedAt: Instant? = null)
+data class ReadingWork(
+    val workId: String,
+    val state: ReadingState?,
+    val lastReadAt: Instant?,
+    val lastMarkedAt: Instant? = null,
+    val chapters: List<ChapterReading> = emptyList(),
+    val resumeId: String? = null,
+)
 
 /** A work and when it came into the Library after the zero mark, null for one from before it. */
 data class AddedWork(val workId: String, val addedAt: Instant?, val lastVisit: Instant?)
