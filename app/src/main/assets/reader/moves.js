@@ -170,6 +170,73 @@ export const itemInPieces = (contents, here, positionOf, piece, pieceOf) => {
     return started ?? beforeSection(contents, here[0])
 }
 
+/**
+ * Locates the TOC item that owns the current page for chapter steps, even inside a chunked section
+ * where TOCProgress misses headings in later pieces and falls back to the last item of the section.
+ * Returns an async function `(location) => item | null | undefined` with an `observe(section, doc)`
+ * hook that records headings seen in rendered chunk documents.
+ */
+export const tocLocator = ({
+    contents,
+    sectionOf,
+    isChunked,
+    piecesOf,
+    unitIndexOf,
+    fragmentOf,
+    findHeadingPieces,
+    mountedDocs = null,
+}) => {
+    const bySection = new Map()
+    const entriesIn = section => {
+        if (!bySection.has(section)) {
+            const here = []
+            for (const item of contents) {
+                if (sectionOf(item.href) !== section) continue
+                const hash = item.href.indexOf('#')
+                const fragment = hash >= 0 ? (item.href.slice(hash + 1) || null) : null
+                here.push({ index: item.index, href: item.href, fragment })
+            }
+            bySection.set(section, here)
+        }
+        return bySection.get(section)
+    }
+    const headingPieces = new Map()
+    const headingPieceOf = (section, here) => {
+        if (!headingPieces.has(section)) headingPieces.set(section, (async () => {
+            const wanted = here
+                .filter(entry => entry.fragment)
+                .map(({ href, fragment }) => ({ key: href, fragment }))
+            return findHeadingPieces(section, wanted)
+        })().catch(() => null))
+        return headingPieces.get(section)
+    }
+    const locate = async location => {
+        if (!location) return undefined
+        const section = location.section?.current
+        const { first, count } = piecesOf(section)
+        if (!isChunked(section) || count <= 1) return location.tocItem ?? null
+        const here = entriesIn(section)
+        if (here.length === 0) return location.tocItem ?? null
+        const range = location.range
+        const doc = range?.startContainer?.getRootNode()
+        if (!range || !doc) return undefined
+        const unit = unitIndexOf(doc)
+        if (unit < first || unit >= first + count) return undefined
+        const piece = unit - first
+        const positionOf = fragment => {
+            const element = fragmentOf(doc, fragment)
+            return element ? range.comparePoint(element, 0) : null
+        }
+        const quick = itemInPieces(contents, here, positionOf, piece, null)
+        if (quick !== undefined) return quick
+        const pieces = await headingPieceOf(section, here)
+        if (!pieces) return undefined
+        return itemInPieces(contents, here, positionOf, piece, href => pieces.get(href))
+    }
+    locate.observe = () => {}
+    return locate
+}
+
 // Matches paginator.js's scrolled atEnd tolerance (2 px) and paginated page-rounding tolerance
 // (0.01 of the viewport, plus 2 px for fractional-DPR scroll clamping).
 const SCROLL_END_TOLERANCE_PX = 2

@@ -5,7 +5,7 @@ import { relocatedMessage, contentsOf, navigationQueue, chapterOf, chapterFracti
 import { elementOf, markerOf } from './markers.js'
 import { DEFAULT_LOOK, checkedLook, stylesOf, sidesOf, markAligned, hostBackgroundOf, hyphenatesIn, probeLanguage, applyReadableColors, refreshReadableColors } from './look.js'
 import { tapFraction } from './taps.js'
-import { anchorWithFallback, isAtLastPage, itemInPieces, neighbourOf, withinSpan } from './moves.js'
+import { anchorWithFallback, isAtLastPage, neighbourOf, tocLocator, withinSpan } from './moves.js'
 
 const send = message => kamayoqBridge.postMessage(JSON.stringify(message))
 // What tells where the reader is leaves in order: a place may wait for its chapter to be measured.
@@ -67,7 +67,16 @@ const open = async token => {
     })
     await view.open(book)
     contents = withTocIds(contents, book.toc)
-    currentItem = tocLocator(contents)
+    currentItem = tocLocator({
+        contents,
+        sectionOf: href => view.resolveNavigation(href)?.index,
+        isChunked: section => sizeOf(section) > PIECES_ABOVE,
+        piecesOf,
+        unitIndexOf: doc => view.renderer.unitIndexOf(doc),
+        fragmentOf: (doc, fragment) => view.book.getTOCFragment(doc, fragment),
+        findHeadingPieces,
+        mountedDocs: () => view.renderer.getContents().map(entry => entry.doc),
+    })
     // Each section the book's own way first: alignment and indent leave its centered lines alone.
     view.renderer.addEventListener('load', ({ detail }) => {
         if (Number.isInteger(detail?.index)) failedSections.delete(detail.index)
@@ -301,60 +310,6 @@ const withTocIds = (list, toc) => {
     }
     visit(toc, 0)
     return list.map((entry, i) => (ids[i] != null ? { ...entry, tocId: ids[i] } : entry))
-}
-
-// Finds the TOC item that owns the current page for chapter steps, even inside a chunked section
-// where TOCProgress misses headings in later pieces and falls back to the last item of the section.
-// Returns the owning item (or synthetic group), null before the first item of the book, or
-// undefined when a chunked section cannot be placed.
-const tocLocator = bookContents => {
-    const bySection = new Map()
-    const entriesIn = section => {
-        if (!bySection.has(section)) {
-            const here = []
-            for (const item of bookContents) {
-                if (view.resolveNavigation(item.href)?.index !== section) continue
-                const hash = item.href.indexOf('#')
-                const fragment = hash >= 0 ? (item.href.slice(hash + 1) || null) : null
-                here.push({ index: item.index, href: item.href, fragment })
-            }
-            bySection.set(section, here)
-        }
-        return bySection.get(section)
-    }
-    const headingPieces = new Map()
-    const headingPieceOf = (section, here) => {
-        if (!headingPieces.has(section)) headingPieces.set(section, (async () => {
-            const wanted = here
-                .filter(entry => entry.fragment)
-                .map(({ href, fragment }) => ({ key: href, fragment }))
-            return findHeadingPieces(section, wanted)
-        })().catch(() => null))
-        return headingPieces.get(section)
-    }
-    return async location => {
-        if (!location) return undefined
-        const section = location.section?.current
-        const { first, count } = piecesOf(section)
-        if (!(sizeOf(section) > PIECES_ABOVE) || count <= 1) return location.tocItem ?? null
-        const here = entriesIn(section)
-        if (here.length === 0) return location.tocItem ?? null
-        const range = location.range
-        const doc = range?.startContainer?.getRootNode()
-        if (!range || !doc) return undefined
-        const unit = view.renderer.unitIndexOf(doc)
-        if (unit < first || unit >= first + count) return undefined
-        const piece = unit - first
-        const positionOf = fragment => {
-            const element = view.book.getTOCFragment(doc, fragment)
-            return element ? range.comparePoint(element, 0) : null
-        }
-        const quick = itemInPieces(bookContents, here, positionOf, piece, null)
-        if (quick !== undefined) return quick
-        const pieces = await headingPieceOf(section, here)
-        if (!pieces) return undefined
-        return itemInPieces(bookContents, here, positionOf, piece, href => pieces.get(href))
-    }
 }
 
 // How much of a document's text comes before an element, from 0 to 1.

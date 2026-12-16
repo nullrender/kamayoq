@@ -1,7 +1,7 @@
 // Slice 5: the chapter steps of a book and the place inside a chapter for Go to.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { anchorWithFallback, isAtLastPage, itemInPieces, neighbourOf, withinSpan } from '../main/assets/reader/moves.js'
+import { anchorWithFallback, isAtLastPage, itemInPieces, neighbourOf, tocLocator, withinSpan } from '../main/assets/reader/moves.js'
 
 const contents = [
     { index: 0, href: 's1.xhtml', depth: 0 },
@@ -153,6 +153,136 @@ test('dado uma seção em pedaços com entrada no começo dela sem âncora, ent�
     assert.equal(current, book[0])
     assert.equal(neighbourOf(book, current, 1), 1)
     assert.equal(neighbourOf(book, current, -1), null)
+})
+
+const chunkedBook = [
+    { index: 0, tocId: 0, href: 's1.xhtml#cap-1', depth: 0 },
+    { index: 1, tocId: 1, href: 's1.xhtml#cap-2', depth: 0 },
+    { index: 2, tocId: 2, href: 's1.xhtml#cap-3', depth: 0 },
+    { index: 3, tocId: 3, href: 's1.xhtml#cap-4', depth: 0 },
+    { index: 4, tocId: 4, href: 's2.xhtml', depth: 0 },
+]
+
+const chunkDoc = (piece, headings = {}) => ({ piece, headings: new Map(Object.entries(headings)) })
+
+const rangeIn = doc => ({
+    startContainer: { getRootNode: () => doc },
+    comparePoint: element => doc.headings.get(element.fragment),
+})
+
+const makeLocator = ({ findHeadingPieces = async () => null, mountedDocs = null } = {}) => tocLocator({
+    contents: chunkedBook,
+    sectionOf: href => (href.startsWith('s1.xhtml') ? 0 : 1),
+    isChunked: section => section === 0,
+    piecesOf: section => (section === 0 ? { first: 0, count: 6 } : { first: 6, count: 1 }),
+    unitIndexOf: doc => (Number.isInteger(doc?.piece) ? doc.piece : -1),
+    fragmentOf: (doc, fragment) => (doc?.headings?.has(fragment) ? { fragment } : null),
+    findHeadingPieces,
+    mountedDocs,
+})
+
+test('dado uma seção acima do limite de medição num pedaço sem título na tela, quando um pedaço anterior já mostrou título, então usa o último título conhecido antes deste pedaço', async () => {
+    const locate = makeLocator()
+    const piece0 = chunkDoc(0, { 'cap-1': -1 })
+    const piece1 = chunkDoc(1, { 'cap-2': -1 })
+    const piece2 = chunkDoc(2)
+    const piece4 = chunkDoc(4, { 'cap-3': -1 })
+
+    locate.observe(0, piece0)
+    locate.observe(0, piece1)
+    // A heading seen in a later piece must not override an earlier known heading.
+    locate.observe(0, piece4)
+
+    const current = await locate({
+        section: { current: 0 },
+        range: rangeIn(piece2),
+        tocItem: { id: 3, href: 's1.xhtml#cap-4' },
+    })
+
+    assert.equal(current, chunkedBook[1])
+    assert.equal(neighbourOf(chunkedBook, current, 1), 2)
+    assert.equal(neighbourOf(chunkedBook, current, -1), 0)
+})
+
+test('dado uma seção acima do limite de medição aberta num pedaço sem título na tela com o pedaço anterior montado, então usa o título do pedaço anterior', async () => {
+    const piece1 = chunkDoc(1, { 'cap-2': -1 })
+    const piece2 = chunkDoc(2)
+    const locate = makeLocator({ mountedDocs: () => [piece1, piece2] })
+
+    const current = await locate({
+        section: { current: 0 },
+        range: rangeIn(piece2),
+        tocItem: { id: 3, href: 's1.xhtml#cap-4' },
+    })
+
+    assert.equal(current, chunkedBook[1])
+    assert.equal(neighbourOf(chunkedBook, current, 1), 2)
+    assert.equal(neighbourOf(chunkedBook, current, -1), 0)
+})
+
+test('dado uma seção acima do limite de medição num pedaço sem título acima na tela e sem título anterior conhecido, então cai de volta no item do TOCProgress', async () => {
+    const locate = makeLocator()
+    const piece2 = chunkDoc(2, { 'cap-3': 1 })
+    const piece3 = chunkDoc(3)
+    const piece4 = chunkDoc(4, { 'cap-4': -1 })
+    // Only a later piece was observed, so no heading before piece 2 or 3 is known.
+    locate.observe(0, piece4)
+
+    const fallbackItem = { id: 3, href: 's1.xhtml#cap-4' }
+    const noHeadingsInPiece = await locate({
+        section: { current: 0 },
+        range: rangeIn(piece3),
+        tocItem: fallbackItem,
+    })
+    assert.equal(noHeadingsInPiece, fallbackItem)
+    assert.equal(neighbourOf(chunkedBook, noHeadingsInPiece, 1), 4)
+    assert.equal(neighbourOf(chunkedBook, noHeadingsInPiece, -1), 2)
+
+    // Heading further down in the same piece: TOCProgress already names the preceding chapter.
+    const beforeHeadingItem = { id: 1, href: 's1.xhtml#cap-2' }
+    const headingBelow = await locate({
+        section: { current: 0 },
+        range: rangeIn(piece2),
+        tocItem: beforeHeadingItem,
+    })
+    assert.equal(headingBelow, beforeHeadingItem)
+    assert.equal(neighbourOf(chunkedBook, headingBelow, 1), 2)
+    assert.equal(neighbourOf(chunkedBook, headingBelow, -1), 0)
+
+    // Even when TOCProgress reports no item yet, null (not undefined) lets Next step to item 0.
+    const beforeFirst = await locate({
+        section: { current: 0 },
+        range: rangeIn(piece3),
+        tocItem: null,
+    })
+    assert.equal(beforeFirst, null)
+    assert.equal(neighbourOf(chunkedBook, beforeFirst, 1), 0)
+})
+
+test('dado uma seção em pedaços quando falta location.range ou o documento está fora dos pedaços, então cai de volta no item do TOCProgress sem ficar mudo', async () => {
+    const locate = makeLocator({
+        findHeadingPieces: async () => new Map([
+            ['s1.xhtml#cap-1', 0],
+            ['s1.xhtml#cap-2', 1],
+            ['s1.xhtml#cap-3', 2],
+            ['s1.xhtml#cap-4', 3],
+        ]),
+    })
+
+    const tocItem = { id: 1, href: 's1.xhtml#cap-2' }
+    const withoutRange = await locate({ section: { current: 0 }, range: null, tocItem })
+    assert.equal(withoutRange, tocItem)
+    assert.equal(neighbourOf(chunkedBook, withoutRange, 1), 2)
+    assert.equal(neighbourOf(chunkedBook, withoutRange, -1), 0)
+
+    const detached = chunkDoc(null)
+    const outsideUnits = await locate({ section: { current: 0 }, range: rangeIn(detached), tocItem })
+    assert.equal(outsideUnits, tocItem)
+    assert.equal(neighbourOf(chunkedBook, outsideUnits, 1), 2)
+
+    const withoutRangeOrToc = await locate({ section: { current: 0 }, range: undefined, tocItem: undefined })
+    assert.equal(withoutRangeOrToc, null)
+    assert.equal(neighbourOf(chunkedBook, withoutRangeOrToc, 1), 0)
 })
 
 test('dado um capítulo de 0,2 a 0,6 do livro, então metade dele fica em 0,4', () => {
