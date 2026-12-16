@@ -145,6 +145,10 @@ fun LibraryApp(
     // When the reader last opened, in milliseconds: a change of state the app made since then is
     // told on the Work screen as the reader closes (FEATURES, part 3: always with a notice).
     var readingSince by rememberSaveable { mutableStateOf<Long?>(null) }
+    // Saved across rotation while the reader is open from Home, so an automatic state change is
+    // still told once the reader closes back on Home (FEATURES, part 3).
+    var homeReadingWork by rememberSaveable { mutableStateOf<String?>(null) }
+    var homeReadingSince by rememberSaveable { mutableStateOf<Long?>(null) }
     // Raised when the reader closes, so the work's chapters show the new progress.
     var progressVersion by remember { mutableStateOf(0) }
     // Kept here, above the screens: a screen that leaves takes its list position with it, and Back
@@ -364,6 +368,32 @@ fun LibraryApp(
         homeDownloaded = there
     }
     val homeResources = LocalResources.current
+    LaunchedEffect(tab, openWorkId, readingChapterId) {
+        if (tab != AppTab.HOME || openWorkId != null || readingChapterId != null) return@LaunchedEffect
+        val work = homeReadingWork ?: return@LaunchedEffect
+        val since = homeReadingSince ?: return@LaunchedEffect
+        opening.turns.waitForSaves()
+        val loaded = withContext(Dispatchers.IO) { store.readingState(work) }
+        homeReadingWork = null
+        homeReadingSince = null
+        val change = loaded.automatic
+        if (change != null && change.at.toEpochMilli() >= since) {
+            // Launched on the screen's scope so a navigation or state change does not cancel the notice.
+            scope.launch {
+                val message = homeResources.getString(R.string.state_auto_notice, homeResources.getString(stateName(loaded.state)))
+                val answer = homeNotices.showSnackbar(
+                    message,
+                    actionLabel = homeResources.getString(R.string.undo),
+                    duration = SnackbarDuration.Long,
+                )
+                if (answer == SnackbarResult.ActionPerformed) {
+                    withContext(Dispatchers.IO) { store.undoAutomatic(work) }
+                    progressVersion++
+                    show(withContext(Dispatchers.IO) { readRows() })
+                }
+            }
+        }
+    }
     // A marking said with Undo, as on the Work screen. The Library's rows count the new chapters and
     // show the state, which a marking may change by itself: they are read again too.
     fun markFromHome(work: String, chapter: String) {
@@ -529,6 +559,8 @@ fun LibraryApp(
                             onOpenWork = { openWorkId = it },
                             onRead = { work, chapter ->
                                 readerFromHome = true
+                                homeReadingWork = work
+                                homeReadingSince = System.currentTimeMillis()
                                 openWorkId = work
                                 readingChapterId = chapter
                             },
