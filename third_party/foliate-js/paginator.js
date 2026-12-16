@@ -2146,6 +2146,7 @@ export class Paginator extends HTMLElement {
     #chunkCache = new Map() // spine index -> Promise<splitSection result>
     #splits = new Map() // spine index -> splitSection result, once resolved
     #splitStates = new Map() // spine index -> { loaded, released, section }
+    #emptyChunks = new Map() // spine index -> Set<chunk> kept after a split is released
     #activeSpines = new Map() // spine index -> count of in-flight navigations/preloads
     // Pages follow each other down the scroll axis: vertical writing, unless
     // a spread lays its pages side by side (getVerticalSpreadSupport)
@@ -2675,8 +2676,10 @@ export class Paginator extends HTMLElement {
         this.#units = []
         this.#firstUnit = []
         this.#releaseAllSplits()
+        this.#emptyChunks.clear()
         this.#activeSpines.clear()
         const splits = this.#splits
+        const emptyChunks = this.#emptyChunks
         this.sections = book.sections.flatMap((section, spine) => {
             this.#firstUnit[spine] = this.#units.length
             const count = section.size > CHUNK_THRESHOLD && section.loadContent
@@ -2693,7 +2696,8 @@ export class Paginator extends HTMLElement {
                     loadContent: async () => (await this.#splitSection(spine))?.chunk(chunk),
                     // a chunk with nothing to show is skipped, once known
                     get linear() {
-                        return splits.get(spine)?.isEmpty(chunk) ? 'no' : section.linear
+                        return splits.get(spine)?.isEmpty(chunk) || emptyChunks.get(spine)?.has(chunk)
+                            ? 'no' : section.linear
                     },
                 }
             })
@@ -2768,6 +2772,12 @@ export class Paginator extends HTMLElement {
                         clearIfCurrent()
                         return null
                     }
+                    // Remember empty chunks across split release so adjacent preloads keep skipping
+                    // them instead of re-splitting the section on every scroll.
+                    const empty = new Set()
+                    for (let c = 0; c < count; c++) if (result.isEmpty(c)) empty.add(c)
+                    if (empty.size) this.#emptyChunks.set(spine, empty)
+                    else this.#emptyChunks.delete(spine)
                     this.#splits.set(spine, result)
                     return result
                 } catch (e) {
@@ -2890,7 +2900,9 @@ export class Paginator extends HTMLElement {
         const { spine, chunk, count } = this.#units[index] ?? {}
         if (!(chunk < count - 1)) return false
         const split = this.#splits.get(spine)
-        for (let c = chunk + 1; c < count; c++) if (!split?.isEmpty(c)) return true
+        const empty = this.#emptyChunks.get(spine)
+        for (let c = chunk + 1; c < count; c++)
+            if (!(split?.isEmpty(c) || empty?.has(c))) return true
         return false
     }
     #createView(index) {
@@ -6031,6 +6043,7 @@ export class Paginator extends HTMLElement {
         this.#goToCount++
         this.#destroyAllViews()
         this.#releaseAllSplits()
+        this.#emptyChunks.clear()
         this.#activeSpines.clear()
         this.#mediaQuery.removeEventListener('change', this.#mediaQueryListener)
         this.#transformTarget?.removeEventListener('data', this.#transformCSS)
