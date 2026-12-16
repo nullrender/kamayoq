@@ -67,7 +67,7 @@ const open = async token => {
     })
     await view.open(book)
     contents = withTocIds(contents, book.toc)
-    currentItem = tocLocator({
+    const locator = tocLocator({
         contents,
         sectionOf: href => view.resolveNavigation(href)?.index,
         isChunked: section => sizeOf(section) > PIECES_ABOVE,
@@ -77,10 +77,14 @@ const open = async token => {
         findHeadingPieces,
         mountedDocs: () => view.renderer.getContents().map(entry => entry.doc),
     })
+    currentItem = locator
     // Each section the book's own way first: alignment and indent leave its centered lines alone.
     view.renderer.addEventListener('load', ({ detail }) => {
         if (Number.isInteger(detail?.index)) failedSections.delete(detail.index)
         const doc = detail.doc
+        // Remember headings seen in loaded chunks so sections too large to re-parse still know
+        // the chapter that started in an earlier piece.
+        if (Number.isInteger(detail?.index) && doc) locator.observe(detail.index, doc)
         markAligned(doc)
         applyReadableColors(doc, currentLook)
         // A plain touch goes to the app, which turns the page or shows the controls (core TapZones).

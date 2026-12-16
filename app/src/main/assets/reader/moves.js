@@ -210,30 +210,94 @@ export const tocLocator = ({
         })().catch(() => null))
         return headingPieces.get(section)
     }
+    const observedPieces = new Map()
+    const observedDocs = new WeakSet()
+    const observe = (section, doc) => {
+        if (!doc || typeof doc !== 'object' || observedDocs.has(doc)) return
+        if (!Number.isInteger(section) || !isChunked(section)) return
+        const { first, count } = piecesOf(section) ?? {}
+        if (!Number.isInteger(first) || !Number.isInteger(count) || count <= 1) return
+        const unit = unitIndexOf(doc)
+        if (!Number.isInteger(unit) || unit < first || unit >= first + count) return
+        observedDocs.add(doc)
+        const here = entriesIn(section)
+        if (here.length === 0) return
+        const piece = unit - first
+        let found = observedPieces.get(section)
+        for (const entry of here) {
+            if (!entry.fragment) continue
+            // Keep the earliest piece that holds a heading, matching findHeadingPieces's forward scan.
+            const prev = found?.get(entry.href)
+            if (prev !== undefined && prev <= piece) continue
+            if (fragmentOf(doc, entry.fragment)) {
+                if (!found) {
+                    found = new Map()
+                    observedPieces.set(section, found)
+                }
+                found.set(entry.href, piece)
+            }
+        }
+    }
+    // Without a full piece map (sections above the measurement limit), only headings already seen
+    // in earlier chunks are known; never assume an unobserved earlier chunk had none.
+    const observedBefore = (section, here, piece) => {
+        const observed = observedPieces.get(section)
+        if (!observed) return undefined
+        let started = null
+        let startedAt = -Infinity
+        for (const entry of here) {
+            if (!entry?.fragment) continue
+            const at = observed.get(entry.href)
+            if (Number.isInteger(at) && at < piece && at >= startedAt) {
+                startedAt = at
+                started = contents[entry.index] ?? null
+            }
+        }
+        return started !== null ? started : undefined
+    }
     const locate = async location => {
         if (!location) return undefined
+        const fallback = location.tocItem ?? null
         const section = location.section?.current
-        const { first, count } = piecesOf(section)
-        if (!isChunked(section) || count <= 1) return location.tocItem ?? null
+        const { first, count } = piecesOf(section) ?? {}
+        if (!isChunked(section) || !Number.isInteger(first) || !Number.isInteger(count) || count <= 1) return fallback
         const here = entriesIn(section)
-        if (here.length === 0) return location.tocItem ?? null
+        if (here.length === 0) return fallback
         const range = location.range
-        const doc = range?.startContainer?.getRootNode()
-        if (!range || !doc) return undefined
+        const doc = range?.startContainer?.getRootNode?.()
+        // Missing range or detached document: fall back to TOCProgress instead of muting chapter steps.
+        if (!range || !doc) return fallback
         const unit = unitIndexOf(doc)
-        if (unit < first || unit >= first + count) return undefined
+        if (!Number.isInteger(unit) || unit < first || unit >= first + count) return fallback
         const piece = unit - first
+        let hasHeadingAfter = false
         const positionOf = fragment => {
             const element = fragmentOf(doc, fragment)
-            return element ? range.comparePoint(element, 0) : null
+            if (!element) return null
+            const pos = range.comparePoint(element, 0)
+            if (pos > 0) hasHeadingAfter = true
+            return pos
         }
         const quick = itemInPieces(contents, here, positionOf, piece, null)
         if (quick !== undefined) return quick
         const pieces = await headingPieceOf(section, here)
-        if (!pieces) return undefined
-        return itemInPieces(contents, here, positionOf, piece, href => pieces.get(href))
+        if (pieces) {
+            const placed = itemInPieces(contents, here, positionOf, piece, href => pieces.get(href))
+            return placed !== undefined ? placed : fallback
+        }
+        // A heading further down in the current piece means TOCProgress already resolved the
+        // preceding chapter instead of falling through to the section's last item.
+        if (hasHeadingAfter) return fallback
+        if (typeof mountedDocs === 'function') {
+            const docs = mountedDocs()
+            if (Array.isArray(docs)) {
+                for (const mounted of docs) observe(section, mounted)
+            }
+        }
+        const known = observedBefore(section, here, piece)
+        return known !== undefined ? known : fallback
     }
-    locate.observe = () => {}
+    locate.observe = observe
     return locate
 }
 
