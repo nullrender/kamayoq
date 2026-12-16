@@ -49,6 +49,9 @@ class EncryptedKeyFile(private val file: File, private val secretKey: () -> Secr
         }
     }
 
+    /** Removes the saved key file from this device. */
+    fun delete() = Unit
+
     private companion object {
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val IV_BYTES = 12

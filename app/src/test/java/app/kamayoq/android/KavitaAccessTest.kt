@@ -314,4 +314,46 @@ class KavitaAccessTest {
         assertEquals("https://new.example", access.savedAddress)
         assertEquals(StoredKavitaKey.Present("new-key-5678"), access.storedKey())
     }
+
+    @Test
+    fun `dado o Kavita desconectado mantendo as obras, quando conecto a outro servidor com a mesma conta 1 e bibliotecas de outros nomes, então recusa como outro servidor`() {
+        val access = KavitaAccess(app, { _, _ -> KavitaConnection.Connected("0.9.1.4", accountId = 1) }) { secret }
+        val client = object : KavitaClient() {
+            override fun libraries(address: String, key: String) = when (address) {
+                "https://a.example" -> listOf(RemoteLibrary(2, "Mangás", 0))
+                else -> listOf(RemoteLibrary(2, "Outra coisa", 0))
+            }
+        }
+        val sync = KavitaSync(app.store, access, File(app.cacheDir, "kavita"), client)
+        sync.connect("https://a.example", "key-of-a-1234")
+        access.rememberLibraries(listOf(RemoteLibrary(2, "Mangás", 0)))
+
+        sync.disconnect(deleteWorks = false)
+
+        assertEquals(StoredKavitaKey.Absent, access.storedKey())
+        assertEquals("", access.savedAddress)
+        assertEquals(mapOf(2 to "Mangás"), access.rememberedLibraries())
+        val answer = sync.connect("https://b.example", "key-of-b-5678")
+        assertEquals(KavitaConnection.OtherAccount, answer)
+        assertEquals(null, app.store.kavitaServer())
+        assertEquals(StoredKavitaKey.Absent, access.storedKey())
+    }
+
+    @Test
+    fun `dado o Kavita desconectado apagando as obras, quando conecto a outro servidor com bibliotecas de outros nomes, então aceita o novo servidor`() {
+        val access = KavitaAccess(app, { _, _ -> KavitaConnection.Connected("0.9.1.4", accountId = 1) }) { secret }
+        val client = object : KavitaClient() {
+            override fun libraries(address: String, key: String) = listOf(RemoteLibrary(2, "Outra coisa", 0))
+        }
+        val sync = KavitaSync(app.store, access, File(app.cacheDir, "kavita"), client)
+        sync.connect("https://a.example", "key-of-a-1234")
+        access.rememberLibraries(listOf(RemoteLibrary(2, "Mangás", 0)))
+
+        sync.disconnect(deleteWorks = true)
+
+        assertEquals(emptyMap<Int, String>(), access.rememberedLibraries())
+        val answer = sync.connect("https://b.example", "key-of-b-5678")
+        assertEquals(KavitaConnection.Connected("0.9.1.4", accountId = 1), answer)
+        assertEquals("https://b.example", app.store.kavitaServer()?.address)
+    }
 }

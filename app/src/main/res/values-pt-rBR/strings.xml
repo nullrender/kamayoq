@@ -412,4 +412,34 @@
     <string name="reader_image_read_next">Ler o próximo capítulo</string>
     <string name="reader_image_last_available">Você chegou ao último capítulo disponível.</string>
     <string name="reader_page_zoomed">Ampliada</string>
+    <string name="kavita_disconnect">Desconectar o Kavita…</string>
+    <string name="kavita_disconnect_title">Desconectar o Kavita?</string>
+    <string name="kavita_disconnect_base">O servidor e a chave saem deste aparelho.</string>
+    <string name="kavita_disconnect_no_works">Não há obras do Kavita neste aparelho.</string>
+    <plurals name="kavita_disconnect_keeps_works">
+        <item quantity="one">%d obra fica neste aparelho, com seu progresso.</item>
+        <item quantity="other">%d obras ficam neste aparelho, com seu progresso.</item>
+    </plurals>
+    <plurals name="kavita_disconnect_keeps_downloads">
+        <item quantity="one">%d capítulo baixado também fica.</item>
+        <item quantity="other">%d capítulos baixados também ficam.</item>
+    </plurals>
+    <plurals name="kavita_disconnect_deletes_works">
+        <item quantity="one">%d obra sai deste aparelho, com o progresso. As obras da sua pasta ficam.</item>
+        <item quantity="other">%d obras saem deste aparelho, com o progresso. As obras da sua pasta ficam.</item>
+    </plurals>
+    <plurals name="kavita_disconnect_deletes_downloads">
+        <item quantity="one">%d capítulo baixado também será apagado.</item>
+        <item quantity="other">%d capítulos baixados também serão apagados.</item>
+    </plurals>
+    <plurals name="kavita_disconnect_pending">
+        <item quantity="one">%d capítulo tem progresso que ainda não foi enviado ao Kavita e não será enviado se você desconectar agora.</item>
+        <item quantity="other">%d capítulos têm progresso que ainda não foi enviado ao Kavita e não será enviado se você desconectar agora.</item>
+    </plurals>
+    <string name="kavita_disconnect_delete_choice">Também apagar deste aparelho as obras e capítulos baixados do Kavita</string>
+    <string name="kavita_disconnect_confirm">Desconectar</string>
+    <string name="kavita_disconnect_confirm_delete">Desconectar e apagar</string>
+    <string name="kavita_disconnect_cancel">Cancelar</string>
+    <string name="kavita_disconnected_kept">Kavita desconectado. As obras e capítulos baixados ficaram neste aparelho.</string>
+    <string name="kavita_disconnected_deleted">Kavita desconectado. As obras e capítulos baixados saíram deste aparelho.</string>
 </resources>

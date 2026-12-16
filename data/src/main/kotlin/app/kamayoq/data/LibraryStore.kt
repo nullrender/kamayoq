@@ -810,6 +810,15 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
         database.workVersionQueries.markLibrariesAbsentExcept(KAVITA, server, libraries.map(Int::toLong))
     }
 
+    /** How many Kavita chapters still have progress waiting to reach the server. */
+    fun pendingKavitaProgress(): Int = 0
+
+    /**
+     * Disconnects the stored Kavita server. By default its works, progress and reading states stay;
+     * with [deleteWorks] true, Kavita's works and their data leave too, while local works stay.
+     */
+    fun disconnectKavita(deleteWorks: Boolean = false) = Unit
+
     private fun storeDetails(versionId: String, details: WorkDetails) {
         database.workDetailsQueries.ensureForVersion(versionId)
         database.workDetailsQueries.saveForVersion(

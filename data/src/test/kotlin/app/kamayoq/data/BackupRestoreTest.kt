@@ -568,6 +568,47 @@ class BackupRestoreTest {
         }
     }
 
+    @Test
+    fun `dado um backup com obra do Kavita sem fonte, quando restauro, então recusa e o app fica vazio`() {
+        val file = fileOf(fullLibrary())
+        val broken = file.copy(
+            servers = emptyList(),
+            works = file.works.map { if (it.origin == LibraryStore.KAVITA) it.copy(source = null) else it },
+        )
+        val target = emptyStore()
+
+        assertFailsWith<IllegalArgumentException> { target.restore(broken) }
+
+        assertTrue(target.isEmpty())
+    }
+
+    @Test
+    fun `dado um backup com obra do Kavita cuja fonte desconectada está mal formada, quando restauro, então recusa e o app fica vazio`() {
+        val file = fileOf(fullLibrary())
+        val versionId = file.works.single { it.origin == LibraryStore.KAVITA }.versionId
+        val invalidSources = listOf(
+            "disconnected:",
+            "disconnected:1",
+            "disconnected:1:",
+            "disconnected::",
+            "disconnected:abc:$versionId",
+            "disconnected:01:$versionId",
+            "disconnected:-1:$versionId",
+            "disconnected:1:outra-versao",
+        )
+        for (bad in invalidSources) {
+            val broken = file.copy(
+                servers = emptyList(),
+                works = file.works.map { if (it.origin == LibraryStore.KAVITA) it.copy(source = bad) else it },
+            )
+            val target = emptyStore()
+
+            assertFailsWith<IllegalArgumentException>(bad) { target.restore(broken) }
+
+            assertTrue(target.isEmpty(), bad)
+        }
+    }
+
     private companion object {
         // Format 1 as the app wrote it from 28/10/2026.
         val FORMAT_1 = """

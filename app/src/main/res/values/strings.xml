@@ -483,4 +483,35 @@
     <string name="reader_image_read_next">Read the next chapter</string>
     <string name="reader_image_last_available">You reached the last available chapter.</string>
     <string name="reader_page_zoomed">Zoomed in</string>
+    <!-- Disconnecting Kavita (slice 7, item 1): destructive action, keeps works and downloads by default. -->
+    <string name="kavita_disconnect">Disconnect Kavita…</string>
+    <string name="kavita_disconnect_title">Disconnect Kavita?</string>
+    <string name="kavita_disconnect_base">The server and key leave this device.</string>
+    <string name="kavita_disconnect_no_works">There are no Kavita works on this device.</string>
+    <plurals name="kavita_disconnect_keeps_works">
+        <item quantity="one">%d work stays on this device, with your progress.</item>
+        <item quantity="other">%d works stay on this device, with your progress.</item>
+    </plurals>
+    <plurals name="kavita_disconnect_keeps_downloads">
+        <item quantity="one">%d downloaded chapter stays too.</item>
+        <item quantity="other">%d downloaded chapters stay too.</item>
+    </plurals>
+    <plurals name="kavita_disconnect_deletes_works">
+        <item quantity="one">%d work leaves this device, with its progress. Works from your folder stay.</item>
+        <item quantity="other">%d works leave this device, with their progress. Works from your folder stay.</item>
+    </plurals>
+    <plurals name="kavita_disconnect_deletes_downloads">
+        <item quantity="one">%d downloaded chapter will also be deleted.</item>
+        <item quantity="other">%d downloaded chapters will also be deleted.</item>
+    </plurals>
+    <plurals name="kavita_disconnect_pending">
+        <item quantity="one">%d chapter has progress that hasn\'t been sent to Kavita yet and won\'t be sent if you disconnect now.</item>
+        <item quantity="other">%d chapters have progress that hasn\'t been sent to Kavita yet and won\'t be sent if you disconnect now.</item>
+    </plurals>
+    <string name="kavita_disconnect_delete_choice">Also delete Kavita works and downloaded chapters from this device</string>
+    <string name="kavita_disconnect_confirm">Disconnect</string>
+    <string name="kavita_disconnect_confirm_delete">Disconnect and delete</string>
+    <string name="kavita_disconnect_cancel">Cancel</string>
+    <string name="kavita_disconnected_kept">Kavita disconnected. Its works and downloaded chapters stayed on this device.</string>
+    <string name="kavita_disconnected_deleted">Kavita disconnected. Its works and downloaded chapters were deleted from this device.</string>
 </resources>

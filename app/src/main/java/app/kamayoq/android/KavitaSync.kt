@@ -11,6 +11,7 @@ import app.kamayoq.data.WorkCovers
 import app.kamayoq.data.kavita.KavitaChapterFile
 import app.kamayoq.data.kavita.KavitaChapterFiles
 import app.kamayoq.data.kavita.KavitaClient
+import app.kamayoq.data.kavita.KavitaDisconnectSummary
 import app.kamayoq.data.kavita.KavitaImport
 import app.kamayoq.data.kavita.KavitaProgressSync
 import app.kamayoq.data.kavita.KavitaSyncOutcome
@@ -253,6 +254,15 @@ class KavitaSync(
         store.markLibraries(checkNotNull(store.kavitaServer()) { "No Kavita server" }.id, libraries.toList())
         importNow()
     }
+
+    /** Counts Kavita's works, downloaded chapters and unsent progress for the disconnect confirmation. */
+    fun disconnectSummary(): KavitaDisconnectSummary = KavitaDisconnectSummary(0, 0, 0)
+
+    /**
+     * Disconnects the stored Kavita server and drops its key on this device. By default the works
+     * and downloaded chapters stay; with [deleteWorks] true, they leave too.
+     */
+    fun disconnect(deleteWorks: Boolean = false) = Unit
 
     private fun changed() {
         changes.update { it + 1 }
