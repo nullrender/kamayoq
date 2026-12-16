@@ -40,6 +40,7 @@ class EpubFixturesTest {
             EpubFixtures.short(),
             EpubFixtures.styled(),
             EpubFixtures.fixedColors(),
+            EpubFixtures.boxedColors(),
             EpubFixtures.twoScreens(),
             EpubFixtures.shortSections(),
             EpubFixtures.shortLastSection(),
@@ -213,6 +214,22 @@ class EpubFixturesTest {
         assertContains(section, "p { color: black; }")
         assertContains(section, """id="dark-link"""")
         assertContains(section, """id="bright-link"""")
+    }
+
+    @Test
+    fun `dado o livro com caixas coloridas, então traz bloco de código escuro, quadro claro e textos transparentes`() {
+        val section = entriesOf(EpubFixtures.boxedColors()).text("OEBPS/s1.xhtml")
+
+        assertContains(section, "pre.code-box { background-color: #272822; color: #f8f8f2; padding: 8px; }")
+        assertContains(section, "pre.code-box .code-keyword { color: #66d9ef; }")
+        assertContains(section, "aside.callout { background-color: #eeeeee; color: #1a1a1a; padding: 8px; }")
+        assertContains(section, ".hidden-text { color: transparent; }")
+        assertContains(section, """id="code-box"""")
+        assertContains(section, """id="code-keyword"""")
+        assertContains(section, """id="callout"""")
+        assertContains(section, """id="callout-text"""")
+        assertContains(section, """id="hidden-css"""")
+        assertContains(section, """id="hidden-inline"""")
     }
 
     @Test

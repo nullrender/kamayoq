@@ -152,3 +152,31 @@ test('dado nenhum fundo de tema ou uma cor que não é entendida, então a cor d
     assert.equal(readableColor('currentColor', '#11100E', '#E9E8E5'), 'currentColor')
 })
 
+test('dado texto escondido com cor transparente ou alfa zero, então a cor continua sem troca em qualquer tema', () => {
+    for (const [background, fallback] of [
+        ['#F7F6F3', '#1C1A17'],
+        ['#EFE4CC', '#3A2E20'],
+        ['#11100E', '#E9E8E5'],
+        ['#000000', '#D9D7DE'],
+    ]) {
+        for (const hidden of [
+            'transparent',
+            'rgba(0, 0, 0, 0)',
+            'rgba(255, 255, 255, 0)',
+            '#0000',
+            '#00000000',
+            'rgb(255 255 255 / 0)',
+            'rgb(0 0 0 / 0%)',
+            'color(srgb 0 0 0 / 0)',
+        ]) {
+            assert.equal(readableColor(hidden, background, fallback), hidden, `${hidden} on ${background}`)
+        }
+    }
+})
+
+test('dado texto do livro sobre o fundo próprio de uma caixa, então a cor fica quando alcança 4,5:1 contra esse fundo', () => {
+    assert.equal(readableColor('rgb(248, 248, 242)', '#272822', '#1C1A17'), 'rgb(248, 248, 242)')
+    assert.equal(readableColor('rgb(102, 217, 239)', '#272822', '#1C1A17'), 'rgb(102, 217, 239)')
+    assert.equal(readableColor('rgb(26, 26, 26)', '#EEEEEE', '#E9E8E5'), 'rgb(26, 26, 26)')
+})
+

@@ -70,6 +70,25 @@ object EpubFixtures {
     }
 
     /**
+     * EPUB 3 with a dark code block carrying light text and a highlighted keyword span, a light
+     * callout box carrying dark text, and text hidden with `color: transparent` and alpha zero.
+     */
+    fun boxedColors(): ByteArray {
+        val section = Section(
+            "s1.xhtml",
+            "Capítulo 1",
+            """<pre id="code-box" class="code-box"><span id="code-keyword" class="code-keyword">const</span> valor = 42;</pre>""" + "\n" +
+                """<aside id="callout" class="callout"><p id="callout-text">Nota em quadro claro.</p></aside>""" + "\n" +
+                """<p id="hidden-css" class="hidden-text">Texto oculto por folha de estilo.</p>""" + "\n" +
+                """<p id="hidden-inline" style="color: rgba(0, 0, 0, 0)">Texto oculto por estilo inline.</p>""" + "\n" +
+                """<p id="prose">O faroleiro anotou a maré antes de acender a lâmpada do cais.</p>""" + "\n" +
+                paragraphs(1, 2),
+            head = """<style>body { color: #222; } pre.code-box { background-color: #272822; color: #f8f8f2; padding: 8px; } pre.code-box .code-keyword { color: #66d9ef; } aside.callout { background-color: #eeeeee; color: #1a1a1a; padding: 8px; } .hidden-text { color: transparent; }</style>""",
+        )
+        return epub3("Livro com caixas coloridas", listOf(section), listOf(TocItem(section.title, section.file)))
+    }
+
+    /**
      * EPUB 3 with a single short section of about two phone screens, so scrolled progress measured
      * at the top of the viewport stops near half the section at the bottom.
      */

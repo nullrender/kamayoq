@@ -31,8 +31,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
-// A book's own text color stays only when it reaches WCAG AA contrast (4.5:1) against the active
-// theme's background; otherwise the theme's text color takes over so text remains readable.
+// A book's own text color stays while it reaches WCAG AA contrast (4.5:1) against the background
+// actually behind it (the theme's background, or a box painted by the book such as a code block or
+// callout); intentionally hidden text (transparent or alpha zero) stays hidden.
 @RunWith(AndroidJUnit4::class)
 class TextContrastTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -49,9 +50,13 @@ class TextContrastTest {
         return ShownLook(settings.effective(), PageThemes.colors(theme, systemDark = dark))
     }
 
-    private fun open(theme: PageTheme) {
-        val epub = File(instrumentation.targetContext.cacheDir, "fixed-colors.epub")
-            .apply { writeBytes(EpubFixtures.fixedColors()) }
+    private fun open(
+        theme: PageTheme,
+        epubBytes: ByteArray = EpubFixtures.fixedColors(),
+        fileName: String = "fixed-colors.epub",
+    ) {
+        val epub = File(instrumentation.targetContext.cacheDir, fileName)
+            .apply { writeBytes(epubBytes) }
             .also { file = it }
         val opened = EpubArchive.open(epub).also { archive = it }
         val look = shown(theme)
@@ -123,6 +128,45 @@ class TextContrastTest {
         while (SystemClock.uptimeMillis() < deadline && sample.background != expectedBackground) {
             SystemClock.sleep(200)
             sample = readColors()
+        }
+        assertEquals(expectedBackground, sample.background)
+        return sample
+    }
+
+    private class BoxSample(
+        val background: String,
+        val prose: String,
+        val codeBackground: String,
+        val codeText: String,
+        val codeKeyword: String,
+        val calloutBackground: String,
+        val calloutText: String,
+        val hiddenCss: String,
+        val hiddenInline: String,
+    )
+
+    private fun readBoxColors(): BoxSample {
+        val answer = evaluate(
+            "(() => { const doc = document.querySelector('foliate-view').renderer.getContents()[0].doc; " +
+                "const cs = el => doc.defaultView.getComputedStyle(el); " +
+                "return [cs(doc.body).backgroundColor, cs(doc.querySelector('#prose')).color, " +
+                "cs(doc.querySelector('#code-box')).backgroundColor, cs(doc.querySelector('#code-box')).color, " +
+                "cs(doc.querySelector('#code-keyword')).color, cs(doc.querySelector('#callout')).backgroundColor, " +
+                "cs(doc.querySelector('#callout-text')).color, cs(doc.querySelector('#hidden-css')).color, " +
+                "cs(doc.querySelector('#hidden-inline')).color].join('|') })()",
+        )
+        val parts = answer.split('|')
+        assertEquals("Unexpected box colors: $answer; console: $console", 9, parts.size)
+        return BoxSample(parts[0], parts[1], parts[2], parts[3], parts[4], parts[5], parts[6], parts[7], parts[8])
+    }
+
+    private fun applyBoxTheme(theme: PageTheme, expectedBackground: String): BoxSample {
+        instrumentation.runOnMainSync { checkNotNull(webView).applyLook(PageLook.command(shown(theme))) }
+        val deadline = SystemClock.uptimeMillis() + 10_000
+        var sample = readBoxColors()
+        while (SystemClock.uptimeMillis() < deadline && sample.background != expectedBackground) {
+            SystemClock.sleep(200)
+            sample = readBoxColors()
         }
         assertEquals(expectedBackground, sample.background)
         return sample
@@ -205,5 +249,72 @@ class TextContrastTest {
         assertEquals("rgb(34, 34, 34)", backToLight.body)
         assertEquals("rgb(0, 0, 0)", backToLight.paragraph)
         assertEquals("rgb(0, 0, 238)", backToLight.darkLink)
+    }
+
+    @Test
+    fun `dado um bloco de código com texto claro sobre caixa escura do livro quando abre no tema Claro então a cor do livro fica`() {
+        open(PageTheme.LIGHT, EpubFixtures.boxedColors(), "boxed-colors.epub")
+        val light = readBoxColors()
+
+        assertEquals("rgb(247, 246, 243)", light.background)
+        assertEquals("rgb(39, 40, 34)", light.codeBackground)
+        assertEquals("rgb(248, 248, 242)", light.codeText)
+        assertEquals("rgb(102, 217, 239)", light.codeKeyword)
+        assertReadable("code box", light.codeText, light.codeBackground)
+        assertReadable("code keyword", light.codeKeyword, light.codeBackground)
+        assertEquals("rgb(34, 34, 34)", light.prose)
+
+        val sepia = applyBoxTheme(PageTheme.SEPIA, "rgb(239, 228, 204)")
+        assertEquals("rgb(39, 40, 34)", sepia.codeBackground)
+        assertEquals("rgb(248, 248, 242)", sepia.codeText)
+        assertEquals("rgb(102, 217, 239)", sepia.codeKeyword)
+        assertReadable("code box", sepia.codeText, sepia.codeBackground)
+        assertReadable("code keyword", sepia.codeKeyword, sepia.codeBackground)
+    }
+
+    @Test
+    fun `dado um bloco de código com texto claro sobre caixa escura do livro quando abre no tema Escuro então continua legível`() {
+        open(PageTheme.DARK, EpubFixtures.boxedColors(), "boxed-colors.epub")
+        val dark = readBoxColors()
+
+        assertEquals("rgb(17, 16, 14)", dark.background)
+        assertEquals("rgb(39, 40, 34)", dark.codeBackground)
+        assertEquals("rgb(248, 248, 242)", dark.codeText)
+        assertEquals("rgb(102, 217, 239)", dark.codeKeyword)
+        assertReadable("code box", dark.codeText, dark.codeBackground)
+        assertReadable("code keyword", dark.codeKeyword, dark.codeBackground)
+    }
+
+    @Test
+    fun `dado um quadro de destaque com texto escuro sobre caixa clara do livro quando abre no tema Escuro ou Preto então a cor do livro fica`() {
+        open(PageTheme.DARK, EpubFixtures.boxedColors(), "boxed-colors.epub")
+        val dark = readBoxColors()
+
+        assertEquals("rgb(17, 16, 14)", dark.background)
+        assertReadable("prose", dark.prose, dark.background)
+        assertEquals("rgb(238, 238, 238)", dark.calloutBackground)
+        assertEquals("rgb(26, 26, 26)", dark.calloutText)
+        assertReadable("callout", dark.calloutText, dark.calloutBackground)
+
+        val black = applyBoxTheme(PageTheme.BLACK, "rgb(0, 0, 0)")
+        assertEquals("rgb(238, 238, 238)", black.calloutBackground)
+        assertEquals("rgb(26, 26, 26)", black.calloutText)
+        assertReadable("callout", black.calloutText, black.calloutBackground)
+    }
+
+    @Test
+    fun `dado texto escondido com cor transparente quando abre e troca entre todos os temas então continua transparente`() {
+        open(PageTheme.LIGHT, EpubFixtures.boxedColors(), "boxed-colors.epub")
+        val themes = listOf(
+            PageTheme.LIGHT to "rgb(247, 246, 243)",
+            PageTheme.SEPIA to "rgb(239, 228, 204)",
+            PageTheme.DARK to "rgb(17, 16, 14)",
+            PageTheme.BLACK to "rgb(0, 0, 0)",
+        )
+        for ((theme, expectedBackground) in themes) {
+            val sample = if (theme == PageTheme.LIGHT) readBoxColors() else applyBoxTheme(theme, expectedBackground)
+            assertEquals("CSS transparent text became visible in $theme; console: $console", "rgba(0, 0, 0, 0)", sample.hiddenCss)
+            assertEquals("Inline alpha-zero text became visible in $theme; console: $console", "rgba(0, 0, 0, 0)", sample.hiddenInline)
+        }
     }
 }
