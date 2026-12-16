@@ -230,6 +230,37 @@ class TextContrastTest {
         return InheritedBoxSample(parts[0], parts[1], parts[2], parts[3], parts[4], parts[5])
     }
 
+    private class VarBoxSample(
+        val background: String,
+        val quoteText: String,
+        val quotedBoxBackground: String,
+        val quotedBoxText: String,
+    )
+
+    private fun readVarBoxColors(): VarBoxSample {
+        val answer = evaluate(
+            "(() => { const doc = document.querySelector('foliate-view').renderer.getContents()[0].doc; " +
+                "const cs = el => doc.defaultView.getComputedStyle(el); " +
+                "return [cs(doc.body).backgroundColor, cs(doc.querySelector('#quote-text')).color, " +
+                "cs(doc.querySelector('#quoted-box')).backgroundColor, cs(doc.querySelector('#quoted-box')).color].join('|') })()",
+        )
+        val parts = answer.split('|')
+        assertEquals("Unexpected var box colors: $answer; console: $console", 4, parts.size)
+        return VarBoxSample(parts[0], parts[1], parts[2], parts[3])
+    }
+
+    private fun applyVarBoxTheme(theme: PageTheme, expectedBackground: String): VarBoxSample {
+        instrumentation.runOnMainSync { checkNotNull(webView).applyLook(PageLook.command(shown(theme))) }
+        val deadline = SystemClock.uptimeMillis() + 10_000
+        var sample = readVarBoxColors()
+        while (SystemClock.uptimeMillis() < deadline && sample.background != expectedBackground) {
+            SystemClock.sleep(200)
+            sample = readVarBoxColors()
+        }
+        assertEquals(expectedBackground, sample.background)
+        return sample
+    }
+
     private fun parseRgb(css: String): Triple<Int, Int, Int> {
         val match = Regex("""rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)""").find(css)
             ?: throw AssertionError("Unexpected CSS color: $css")
@@ -411,5 +442,27 @@ class TextContrastTest {
         assertReadable("control box outside quote", dark.plainBoxText, dark.plainBoxBackground)
         assertEquals("rgb(51, 51, 51)", dark.quotedBoxBackground)
         assertReadable("box inside quote", dark.quotedBoxText, dark.quotedBoxBackground)
+    }
+
+    @Test
+    fun `dado uma caixa clara sem cor própria dentro de uma citação com cor por variável quando abre no tema Escuro e troca para o Claro e volta ao Escuro então o texto da caixa continua com contraste de pelo menos 4 e meio`() {
+        open(PageTheme.DARK, EpubFixtures.varInheritedBoxColors(), "var-inherited-box-colors.epub")
+        val dark = readVarBoxColors()
+
+        assertEquals("rgb(17, 16, 14)", dark.background)
+        assertReadable("quote outside box in dark", dark.quoteText, dark.background)
+        assertEquals("rgb(221, 221, 221)", dark.quotedBoxBackground)
+        assertReadable("box inside var quote in dark", dark.quotedBoxText, dark.quotedBoxBackground)
+
+        val light = applyVarBoxTheme(PageTheme.LIGHT, "rgb(247, 246, 243)")
+        assertEquals("rgb(34, 34, 34)", light.quoteText)
+        assertEquals("rgb(221, 221, 221)", light.quotedBoxBackground)
+        assertEquals("rgb(34, 34, 34)", light.quotedBoxText)
+        assertReadable("box inside var quote in light", light.quotedBoxText, light.quotedBoxBackground)
+
+        val backToDark = applyVarBoxTheme(PageTheme.DARK, "rgb(17, 16, 14)")
+        assertReadable("quote outside box back in dark", backToDark.quoteText, backToDark.background)
+        assertEquals("rgb(221, 221, 221)", backToDark.quotedBoxBackground)
+        assertReadable("box inside var quote back in dark", backToDark.quotedBoxText, backToDark.quotedBoxBackground)
     }
 }
