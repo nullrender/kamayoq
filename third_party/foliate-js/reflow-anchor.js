@@ -6,11 +6,29 @@
 const START_TO_END = 1
 const END_TO_START = 3
 
+// Whether a passage's start fell into the footer guard: at most four whole
+// lines left to the bottom of the usable column (slack below the last line
+// smaller than one line does not count as a fifth line), capped at one quarter
+// of the column height, in the last column of a horizontal spread.
+export const isInFooterGuard = ({
+    remainingHeight,
+    availableHeight,
+    lineHeight,
+    columnCount = 1,
+    columnInSpread = 0,
+    verticalText = false,
+}) => {
+    if (verticalText) return false
+    if (!(availableHeight > 0) || !(lineHeight > 0)) return false
+    if (columnInSpread < columnCount - 1) return false
+    return remainingHeight < 5 * lineHeight
+        && remainingHeight <= availableHeight * 0.25
+}
+
 // Chooses which spread page to show when reflowing a paginated Range anchor.
 // Keeps the page where the old passage starts so unread text is not skipped,
-// advancing one page only when that start fell into the last four lines of the
-// column (capped at one quarter of the column height), in the last column of a
-// spread, in horizontal writing, and the passage midpoint moved to a later page.
+// advancing one page only when that start fell into the footer guard and the
+// passage midpoint moved to a later page.
 export const chooseReflowPage = ({
     startPage,
     midPage,
@@ -20,15 +38,16 @@ export const chooseReflowPage = ({
     columnCount = 1,
     columnInSpread = 0,
     verticalText = false,
-}) => {
-    if (verticalText) return startPage
-    if (!(availableHeight > 0) || !(lineHeight > 0)) return startPage
-    if (columnInSpread < columnCount - 1) return startPage
-    const footerLimit = Math.min(4 * lineHeight, availableHeight * 0.25)
-    return remainingHeight <= footerLimit && midPage > startPage
-        ? startPage + 1
-        : startPage
-}
+}) => isInFooterGuard({
+    remainingHeight,
+    availableHeight,
+    lineHeight,
+    columnCount,
+    columnInSpread,
+    verticalText,
+}) && midPage > startPage
+    ? startPage + 1
+    : startPage
 
 // Whether the kept Range anchor still overlaps what is on screen, so a
 // debounced container scroll caused by re-anchoring itself does not overwrite

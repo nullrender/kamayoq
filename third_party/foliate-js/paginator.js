@@ -1,5 +1,5 @@
 import { CHUNK_ATTRIBUTE, splitSection } from './section-chunks.js'
-import { chooseReflowPage, isAnchorVisible } from './reflow-anchor.js'
+import { chooseReflowPage, isAnchorVisible, isInFooterGuard } from './reflow-anchor.js'
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -4793,9 +4793,9 @@ export class Paginator extends HTMLElement {
     // Chooses the paginated spread page for a non-collapsed Range anchor when
     // re-anchoring or restoring a saved reading range. Keeps the page where the
     // passage starts so unread text is not skipped, advancing one page only
-    // when that start fell into the last four lines (capped at one quarter of
-    // the column height) of the last column in a horizontal spread while the
-    // passage midpoint moved to a later page.
+    // when that start fell into the last four whole lines (capped at one
+    // quarter of the column height) of the last column in a horizontal spread
+    // while the passage midpoint moved to a later page.
     #resolveReflowPage(anchor, owner, fallbackRect) {
         const view = owner?.view ?? this.#primaryView
         const mapRect = this.#getRectMapper(view)
@@ -4824,15 +4824,29 @@ export class Paginator extends HTMLElement {
         const rootRect = doc.documentElement.getBoundingClientRect()
         const availableHeight = layout.height - this.#marginTop - this.#marginBottom
         const pageBottom = rootRect.top + layout.height - this.#marginBottom
-        const remainingHeight = pageBottom - startRect.top
         const win = doc.defaultView
         const block = nearestBlock(startInfo?.node ?? anchor.startContainer, doc.body, win)
         const lineHeight = computedLineHeight(win, block)
+        // A text range's client rect is its glyph box, inset below the line
+        // box's top edge by half the leading; measure from the line box top so
+        // the 5th line from the bottom does not slip under 5 * lineHeight when
+        // bottom slack is smaller than half the leading.
+        const halfLeading = startInfo?.node?.nodeType === 1 || !(startRect.height > 0)
+            ? 0
+            : Math.max(0, (lineHeight - startRect.height) / 2)
+        const remainingHeight = pageBottom - startRect.top + halfLeading
 
         // Short-circuit before walking the full range: most reflows keep the
         // start above the footer guard and never need the midpoint.
-        if (!(availableHeight > 0) || !(lineHeight > 0)) return startPage
-        if (remainingHeight > Math.min(4 * lineHeight, availableHeight * 0.25)) return startPage
+        const guardInput = {
+            remainingHeight,
+            availableHeight,
+            lineHeight,
+            columnCount,
+            columnInSpread,
+            verticalText: this.#verticalText,
+        }
+        if (!isInFooterGuard(guardInput)) return startPage
 
         const midRect = midpointVisibleRect(doc, anchor)
         if (!midRect) return startPage
@@ -4841,12 +4855,7 @@ export class Paginator extends HTMLElement {
         return chooseReflowPage({
             startPage,
             midPage,
-            remainingHeight,
-            availableHeight,
-            lineHeight,
-            columnCount,
-            columnInSpread,
-            verticalText: this.#verticalText,
+            ...guardInput,
         })
     }
     // `focus` is `{ from }`, the element that held focus when the navigation
