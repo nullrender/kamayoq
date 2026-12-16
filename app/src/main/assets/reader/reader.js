@@ -3,7 +3,7 @@ import { EPUB } from './foliate-js/epub.js'
 import { neutralizeRefresh } from './sections.js'
 import { relocatedMessage, contentsOf, navigationQueue, chapterOf, chapterFraction, orderedSender } from './messages.js'
 import { elementOf, markerOf } from './markers.js'
-import { DEFAULT_LOOK, checkedLook, stylesOf, sidesOf, markAligned, hostBackgroundOf, hyphenatesIn, probeLanguage } from './look.js'
+import { DEFAULT_LOOK, checkedLook, stylesOf, sidesOf, markAligned, hostBackgroundOf, hyphenatesIn, probeLanguage, applyReadableColors, refreshReadableColors } from './look.js'
 import { tapFraction } from './taps.js'
 import { anchorWithFallback, neighbourOf, withinSpan } from './moves.js'
 
@@ -18,10 +18,16 @@ const navigate = navigationQueue()
 // A split file's chapters, for the bars' chapter moves and Go to inside a chapter.
 let chapterKeys = []
 let meter = null
+let currentLook = DEFAULT_LOOK
 
 // The settings panel's look: in the book's index before it opens, by command while it is open.
 const applyLook = look => {
+    const themeChanged = currentLook.background !== look.background || currentLook.text !== look.text
+    currentLook = look
     view.renderer.setStyles(stylesOf(look, location.origin))
+    if (themeChanged) {
+        for (const { doc } of view.renderer.getContents()) refreshReadableColors(doc, look)
+    }
     for (const [name, value] of Object.entries(sidesOf(look))) view.renderer.setAttribute(name, value)
     document.body.style.background = hostBackgroundOf(look)
 }
@@ -62,6 +68,7 @@ const open = async token => {
     view.renderer.addEventListener('load', ({ detail }) => {
         const doc = detail.doc
         markAligned(doc)
+        applyReadableColors(doc, currentLook)
         // A plain touch goes to the app, which turns the page or shows the controls (core TapZones).
         // A touch that starts on a selection only takes it away, and the selection is gone by the click.
         let selectedAtDown = false
