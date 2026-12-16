@@ -73,6 +73,7 @@ import app.kamayoq.data.RestoreResult
 import app.kamayoq.data.StoredChapter
 import app.kamayoq.data.StoredWork
 import app.kamayoq.data.WorkCovers
+import app.kamayoq.data.kavita.KavitaDisconnectSummary
 import app.kamayoq.data.kavita.StoredKavitaKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -116,6 +117,12 @@ fun LibraryApp(
     var kavitaFailed by remember { mutableStateOf(false) }
     // The address of a restored server whose key must be typed again.
     var kavitaKeyFor by remember { mutableStateOf<String?>(null) }
+    var kavitaConnected by remember { mutableStateOf(false) }
+    var confirmingDisconnect by rememberSaveable { mutableStateOf(false) }
+    var deleteWorksOnDisconnect by rememberSaveable { mutableStateOf(false) }
+    var disconnectSummary by remember { mutableStateOf<KavitaDisconnectSummary?>(null) }
+    var disconnectingKavita by remember { mutableStateOf(false) }
+    var disconnectedOutcome by rememberSaveable { mutableStateOf<KavitaDisconnected?>(null) }
     // A restore is offered only while nothing is stored (docs/decisions/backup-restore-2026-11-18.md).
     var empty by remember { mutableStateOf(false) }
     var rows by remember { mutableStateOf<List<WorkRow>?>(null) }
@@ -139,8 +146,9 @@ fun LibraryApp(
     // An ArrayList, as the saved state of a rotation takes it.
     var homeOpened by rememberSaveable { mutableStateOf<List<String>>(ArrayList()) }
     val homeList = rememberLazyListState()
-    // The chapters of Arrived already on the device, and Home's own notices.
+    // The chapters of Arrived already on the device, the works belonging to the connected Kavita, and Home's own notices.
     var homeDownloaded by remember { mutableStateOf(emptySet<String>()) }
+    var homeConnectedWorks by remember { mutableStateOf(emptySet<String>()) }
     val homeNotices = remember { SnackbarHostState() }
     // When the reader last opened, in milliseconds: a change of state the app made since then is
     // told on the Work screen as the reader closes (FEATURES, part 3: always with a notice).
@@ -245,7 +253,34 @@ fun LibraryApp(
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Reading Kavita failed", e)
-            kavitaFailed = true
+            // A read that failed right before disconnecting must not leave an error banner behind.
+            if (withContext(Dispatchers.IO) { store.kavitaServer() != null }) kavitaFailed = true
+        }
+    }
+
+    fun disconnectKavita(deleteWorks: Boolean) {
+        if (disconnectingKavita) return
+        disconnectingKavita = true
+        scope.launch {
+            try {
+                val (loaded, isEmptyNow) = withContext(Dispatchers.IO) {
+                    kavitaSync.disconnect(deleteWorks)
+                    readRows() to store.isEmpty()
+                }
+                kavita.keyDraft.value = ""
+                kavita.addressDraft.value = ""
+                kavitaConnected = false
+                kavitaFailed = false
+                kavitaKeyFor = null
+                confirmingDisconnect = false
+                deleteWorksOnDisconnect = false
+                disconnectSummary = null
+                disconnectedOutcome = if (deleteWorks) KavitaDisconnected.DELETED else KavitaDisconnected.KEPT
+                empty = isEmptyNow
+                show(loaded)
+            } finally {
+                disconnectingKavita = false
+            }
         }
     }
 
@@ -278,10 +313,23 @@ fun LibraryApp(
     }
 
     val restoreResult = restores.result
+    // A sync may finish after the screen that asked for it is gone, and it changes what any screen shows.
+    val kavitaChanges by kavitaSync.changes.collectAsState()
     // Any change to the works may end the empty app, or begin it: a restore whose works are all
     // out of the list and a Kavita server connected change no row.
-    LaunchedEffect(rows, restoreResult, showKavita) {
-        empty = withContext(Dispatchers.IO) { store.isEmpty() }
+    LaunchedEffect(rows, restoreResult, showKavita, kavitaChanges) {
+        val (isEmptyNow, hasServer) = withContext(Dispatchers.IO) {
+            store.isEmpty() to (store.kavitaServer() != null)
+        }
+        empty = isEmptyNow
+        kavitaConnected = hasServer
+        if (hasServer) disconnectedOutcome = null
+    }
+    LaunchedEffect(confirmingDisconnect) {
+        if (confirmingDisconnect && disconnectSummary == null) {
+            val summary = withContext(Dispatchers.IO) { kavitaSync.disconnectSummary() }
+            if (confirmingDisconnect) disconnectSummary = summary
+        }
     }
 
     LaunchedEffect(restoreResult) {
@@ -326,8 +374,6 @@ fun LibraryApp(
         }
     }
 
-    // A sync may finish after the screen that asked for it is gone, and it changes what any screen shows.
-    val kavitaChanges by kavitaSync.changes.collectAsState()
     LaunchedEffect(kavitaChanges) {
         if (kavitaChanges > 0) {
             show(withContext(Dispatchers.IO) { readRows() })
@@ -355,17 +401,19 @@ fun LibraryApp(
 
     // Read again whenever Home shows: what any other screen did may change it, and a download that ends.
     val downloadsNow by kavitaSync.downloads.collectAsState()
-    LaunchedEffect(tab, rows, openWorkId, readingChapterId, progressVersion, downloadsNow) {
+    LaunchedEffect(tab, rows, openWorkId, readingChapterId, progressVersion, downloadsNow, kavitaConnected) {
         if (tab != AppTab.HOME || openWorkId != null) return@LaunchedEffect
         visitWrite?.join()
         // The reader's last saves wait in their turn: read before them, Home would show the place before.
         opening.turns.waitForSaves()
-        val (content, there) = withContext(Dispatchers.IO) {
+        val (content, there, connected) = withContext(Dispatchers.IO) {
             val read = store.home()
-            read to read.arrived.flatMap { it.chapters }.map { it.chapter }.filter(kavitaSync::isDownloaded).map { it.id }.toSet()
+            val downloaded = read.arrived.flatMap { it.chapters }.map { it.chapter }.filter(kavitaSync::isDownloaded).map { it.id }.toSet()
+            Triple(read, downloaded, store.connectedKavitaWorkIds())
         }
         homeContent = content
         homeDownloaded = there
+        homeConnectedWorks = connected
     }
     val homeResources = LocalResources.current
     LaunchedEffect(tab, openWorkId, readingChapterId) {
@@ -561,7 +609,7 @@ fun LibraryApp(
                                 readingChapterId = chapter
                             },
                             downloaded = homeDownloaded,
-                            canDownload = kavitaSync::canDownload,
+                            canDownload = { it.workId in homeConnectedWorks && kavitaSync.canDownload(it) },
                             onMarkRead = ::markFromHome,
                             onDownload = ::downloadFromHome,
                             notices = homeNotices,
@@ -578,6 +626,25 @@ fun LibraryApp(
                             onChooseFolder = { picker.launch(null) },
                             onOpenKavita = { showKavita = true },
                             onBackUp = { currentTree?.let(::backUp) },
+                            kavitaConnected = kavitaConnected,
+                            disconnectingKavita = disconnectingKavita,
+                            disconnectedOutcome = disconnectedOutcome,
+                            disconnectSummary = disconnectSummary.takeIf { confirmingDisconnect },
+                            deleteWorksOnDisconnect = deleteWorksOnDisconnect,
+                            onAskDisconnectKavita = {
+                                if (!disconnectingKavita) {
+                                    deleteWorksOnDisconnect = false
+                                    disconnectSummary = null
+                                    confirmingDisconnect = true
+                                }
+                            },
+                            onDeleteWorksChange = { deleteWorksOnDisconnect = it },
+                            onConfirmDisconnectKavita = { disconnectKavita(deleteWorksOnDisconnect) },
+                            onDismissDisconnectKavita = {
+                                confirmingDisconnect = false
+                                deleteWorksOnDisconnect = false
+                                disconnectSummary = null
+                            },
                         )
                         AppTab.LIBRARY -> LibraryScreen(
                             rows = rows,

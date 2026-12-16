@@ -4,7 +4,10 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.sizeIn
@@ -12,8 +15,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -23,13 +30,19 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.kamayoq.data.BackupResult
 import app.kamayoq.data.HomeContent
 import app.kamayoq.data.StoredChapter
+import app.kamayoq.data.kavita.KavitaDisconnectSummary
+
+/** Outcome of disconnecting Kavita, kept across rotation for the result notice in Settings. */
+internal enum class KavitaDisconnected { KEPT, DELETED }
 
 /**
  * Settings as far as the first slice goes: the folder, Kavita and the backup, out of the Library's
@@ -45,7 +58,26 @@ internal fun SettingsScreen(
     onChooseFolder: () -> Unit,
     onOpenKavita: () -> Unit,
     onBackUp: () -> Unit,
+    kavitaConnected: Boolean = false,
+    disconnectingKavita: Boolean = false,
+    disconnectedOutcome: KavitaDisconnected? = null,
+    disconnectSummary: KavitaDisconnectSummary? = null,
+    deleteWorksOnDisconnect: Boolean = false,
+    onAskDisconnectKavita: () -> Unit = {},
+    onDeleteWorksChange: (Boolean) -> Unit = {},
+    onConfirmDisconnectKavita: () -> Unit = {},
+    onDismissDisconnectKavita: () -> Unit = {},
 ) {
+    disconnectSummary?.let { summary ->
+        KavitaDisconnectDialog(
+            summary = summary,
+            deleteWorks = deleteWorksOnDisconnect,
+            disconnecting = disconnectingKavita,
+            onDeleteWorksChange = onDeleteWorksChange,
+            onConfirm = onConfirmDisconnectKavita,
+            onDismiss = onDismissDisconnectKavita,
+        )
+    }
     Column(
         modifier = Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())
             .padding(PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 16.dp)),
@@ -63,6 +95,26 @@ internal fun SettingsScreen(
         }
         Group(R.string.settings_kavita) {
             OutlinedButton(onClick = onOpenKavita) { Text(stringResource(R.string.kavita_connect)) }
+            if (kavitaConnected) {
+                TextButton(
+                    onClick = onAskDisconnectKavita,
+                    enabled = !disconnectingKavita,
+                    modifier = Modifier.sizeIn(minHeight = 48.dp),
+                ) {
+                    Text(stringResource(R.string.kavita_disconnect), color = MaterialTheme.colorScheme.error)
+                }
+            }
+            disconnectedOutcome?.let { outcome ->
+                // No Undo: once the key and server leave (and works if chosen), nothing brings them back by itself.
+                Text(
+                    stringResource(
+                        if (outcome == KavitaDisconnected.DELETED) R.string.kavita_disconnected_deleted
+                        else R.string.kavita_disconnected_kept,
+                    ),
+                    modifier = Modifier.announced(),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
         }
         // A backup is written into the chosen folder, so it needs one that can be read.
         if (folderReadable) {
@@ -71,6 +123,80 @@ internal fun SettingsScreen(
             }
         }
     }
+}
+
+@Composable
+private fun KavitaDisconnectDialog(
+    summary: KavitaDisconnectSummary,
+    deleteWorks: Boolean,
+    disconnecting: Boolean,
+    onDeleteWorksChange: (Boolean) -> Unit,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = { if (!disconnecting) onDismiss() },
+        title = { Text(stringResource(R.string.kavita_disconnect_title)) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(stringResource(R.string.kavita_disconnect_base))
+                if (summary.works == 0) {
+                    Text(stringResource(R.string.kavita_disconnect_no_works))
+                } else if (!deleteWorks) {
+                    Text(pluralStringResource(R.plurals.kavita_disconnect_keeps_works, summary.works, summary.works))
+                    if (summary.downloadedChapters > 0) {
+                        Text(pluralStringResource(R.plurals.kavita_disconnect_keeps_downloads, summary.downloadedChapters, summary.downloadedChapters))
+                    }
+                } else {
+                    Text(pluralStringResource(R.plurals.kavita_disconnect_deletes_works, summary.works, summary.works))
+                    if (summary.downloadedChapters > 0) {
+                        Text(pluralStringResource(R.plurals.kavita_disconnect_deletes_downloads, summary.downloadedChapters, summary.downloadedChapters))
+                    }
+                }
+                if (summary.pendingProgress > 0) {
+                    Text(pluralStringResource(R.plurals.kavita_disconnect_pending, summary.pendingProgress, summary.pendingProgress))
+                }
+                if (summary.works > 0 || summary.downloadedChapters > 0) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .toggleable(value = deleteWorks, role = Role.Checkbox, onValueChange = onDeleteWorksChange),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        // The whole row is the control: TalkBack reads one checkbox with its label and a 48 dp target.
+                        Checkbox(checked = deleteWorks, onCheckedChange = null)
+                        Text(stringResource(R.string.kavita_disconnect_delete_choice))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onConfirm,
+                enabled = !disconnecting,
+                modifier = Modifier.sizeIn(minHeight = 48.dp),
+            ) {
+                Text(
+                    stringResource(if (deleteWorks) R.string.kavita_disconnect_confirm_delete else R.string.kavita_disconnect_confirm),
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !disconnecting,
+                modifier = Modifier.sizeIn(minHeight = 48.dp),
+            ) {
+                Text(stringResource(R.string.kavita_disconnect_cancel))
+            }
+        },
+    )
 }
 
 @Composable

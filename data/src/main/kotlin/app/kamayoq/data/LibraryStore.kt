@@ -599,8 +599,29 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
                 stored.filter { it.path !in incoming }.map { KavitaRelink.GoneWork(it.id, it.remote_library_id?.toInt(), it.title) },
                 works.filter { it.path !in byPath }.map { KavitaRelink.ArrivedWork(it.path, it.libraryId, it.title) },
             )
+            val serverAccount = database.kavitaServerQueries.all().executeAsList()
+                .firstOrNull { it.id == server }?.account_id?.toInt()
+            // Kept versions from the same account adopt back by series, matching byPath while
+            // connected, so a title change or a move between libraries does not duplicate the work;
+            // if more than one kept version shares a series, none is adopted.
+            val orphansBySeries = database.workVersionQueries.disconnectedKavita().executeAsList()
+                .filter { orphan ->
+                    val orphanAccount = disconnectedAccountId(orphan.source)
+                    serverAccount == null || orphanAccount == null || serverAccount == orphanAccount
+                }
+                .map { RemoteVersions(it.id, it.work_id, it.present, it.path, it.remote_library_id, it.title) }
+                .groupBy { it.path }
+            val incomingBySeries = works.filter { it.path !in byPath && it.path !in returned }
+                .groupBy { it.path }
+            val adopted = incomingBySeries.mapNotNull { (series, sameIncoming) ->
+                val onlyIncoming = sameIncoming.singleOrNull()
+                val onlyOrphan = orphansBySeries[series]?.singleOrNull()
+                if (onlyIncoming != null && onlyOrphan != null) series to onlyOrphan else null
+            }.toMap()
             val versionIds = works.mapIndexed { index, work ->
-                val existing = byPath[work.path] ?: returned[work.path]?.let(byId::getValue)
+                val adoptedOrphan = adopted[work.path]
+                if (adoptedOrphan != null) database.workVersionQueries.adoptSource(server, adoptedOrphan.id)
+                val existing = byPath[work.path] ?: returned[work.path]?.let(byId::getValue) ?: adoptedOrphan
                 val arrival = at.takeIf { work.libraryId !in fresh }
                 val (versionId, cameBack) = storeRemoteWork(server, work, index.toLong(), existing, arrival)
                 storeRemoteChapters(versionId, work, cameBack, arrival.takeIf { existing != null })
@@ -782,14 +803,32 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
         }
     }
 
-    /** False for another account than the stored one: its reading is another one (decision 6). */
+    /** True when [workId] belongs to the Kavita server currently connected. */
+    fun isWorkFromConnectedKavita(workId: String): Boolean =
+        database.workVersionQueries.isWorkFromConnectedKavita(workId).executeAsOne()
+
+    /** Works belonging to the Kavita server currently connected. */
+    fun connectedKavitaWorkIds(): Set<String> =
+        database.workVersionQueries.connectedKavitaWorkIds().executeAsList().toSet()
+
+    /** True when [chapterId] belongs to the Kavita server currently connected. */
+    fun isChapterFromConnectedKavita(chapterId: String): Boolean =
+        database.chapterQueries.isFromConnectedKavita(chapterId).executeAsOne()
+
+    /** False for another account than the stored server's or any kept Kavita work's: another account is another reading (decision 6). */
     fun acceptsKavitaAccount(accountId: Int?): Boolean {
+        if (accountId == null) return true
         val stored = database.kavitaServerQueries.all().executeAsList().firstOrNull()?.account_id
-        return stored == null || accountId == null || stored == accountId.toLong()
+        if (stored != null && stored != accountId.toLong()) return false
+        val kept = database.workVersionQueries.disconnectedKavitaSources().executeAsList()
+            .mapNotNull(::disconnectedAccountId)
+        return kept.all { it == accountId }
     }
 
     /** Keeps the server just connected to. The id stays when the address changes, so its works stay linked. */
     fun linkKavita(address: String, version: String, accountId: Int?) = database.transaction {
+        // Refuse another account here too, so no caller can link past kept works or a stored server (decision 6).
+        if (!acceptsKavitaAccount(accountId)) return@transaction
         val stored = database.kavitaServerQueries.all().executeAsList().firstOrNull()
         val account = accountId?.toLong()
         if (stored == null) {
@@ -811,13 +850,45 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
     }
 
     /** How many Kavita chapters still have progress waiting to reach the server. */
-    fun pendingKavitaProgress(): Int = 0
+    fun pendingKavitaProgress(): Int =
+        database.progressOutboxQueries.pendingKavita().executeAsOne().toInt()
 
     /**
      * Disconnects the stored Kavita server. By default its works, progress and reading states stay;
      * with [deleteWorks] true, Kavita's works and their data leave too, while local works stay.
      */
-    fun disconnectKavita(deleteWorks: Boolean = false) = Unit
+    fun disconnectKavita(deleteWorks: Boolean = false) {
+        disconnectKavitaWorkIds(deleteWorks)
+    }
+
+    /** Disconnects Kavita and returns the ids of removed Kavita works so their covers can be dropped. */
+    internal fun disconnectKavitaWorkIds(deleteWorks: Boolean): List<String> = database.transactionWithResult {
+        val accountId = database.kavitaServerQueries.all().executeAsList().firstOrNull()?.account_id?.toInt()
+        database.progressOutboxQueries.deleteOrigin(KAVITA)
+        database.arrivalBaseQueries.forgetOrigin(KAVITA)
+        database.kavitaLibraryQueries.deleteAll()
+        database.kavitaServerQueries.deleteAll()
+        if (!deleteWorks) {
+            database.workVersionQueries.detachKavita(disconnectedPrefix(accountId))
+            return@transactionWithResult emptyList()
+        }
+        database.progressAgreementQueries.deleteOrigin(KAVITA)
+        database.chapterProgressQueries.deleteOrigin(KAVITA)
+        database.workResumeQueries.deleteOrigin(KAVITA)
+        database.alternativePositionQueries.deleteOrigin(KAVITA)
+        database.editionOfferQueries.deleteOrigin(KAVITA)
+        // Clear reading-state marks pointing at Kavita chapters before deleting those chapters.
+        database.readingStateQueries.clearMarkForOrigin(KAVITA)
+        database.chapterQueries.deleteOrigin(KAVITA)
+        database.workVersionQueries.deleteOrigin(KAVITA)
+        val removedWorks = database.workQueries.orphanedIds().executeAsList()
+        database.readingStateQueries.deleteOrphaned()
+        database.workDetailsQueries.deleteOrphaned()
+        database.textLookQueries.deleteOrphanedWorks()
+        database.imageLookQueries.deleteOrphanedWorks()
+        database.workQueries.deleteOrphaned()
+        removedWorks
+    }
 
     private fun storeDetails(versionId: String, details: WorkDetails) {
         database.workDetailsQueries.ensureForVersion(versionId)
@@ -1290,7 +1361,7 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
                 type = WorkType.valueOf(version.type),
                 subtype = version.subtype?.let(ComicsSubtype::valueOf),
                 present = version.present == 1L,
-                source = version.source.takeIf { version.origin != LOCAL },
+                source = if (version.origin == LOCAL) null else version.source,
                 remoteLibraryId = version.remote_library_id?.toInt(),
                 alternatives = database.alternativePositionQueries.ofVersion(version.id).executeAsList().map {
                     BackupAlternative(it.reason, it.chapter_id, it.page.toInt(), it.total.toInt(), Instant.ofEpochMilli(it.at), it.device)
@@ -1372,7 +1443,7 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
         val waiting = mutableSetOf<String>()
         backup.works.forEachIndexed { index, work ->
             val source = when {
-                work.origin == KAVITA -> checkNotNull(work.source)
+                work.origin == KAVITA -> requireNotNull(work.source)
                 waiting.add(work.path) -> RESTORED
                 else -> "$RESTORED:${work.versionId}"
             }
@@ -1407,6 +1478,7 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
      */
     fun requireRestorable(backup: Backup) {
         require(backup.servers.size <= 1) { "The backup has ${backup.servers.size} Kavita servers; the app keeps one" }
+        require(backup.servers.none { it.id.startsWith(DISCONNECTED_PREFIX) }) { "A Kavita server id uses the reserved disconnected prefix" }
         val servers = backup.servers.map { it.id }.toSet()
         for (work in backup.works) {
             when (work.origin) {
@@ -1436,11 +1508,20 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
                 }
             }
         }
+        val knownAccounts = buildSet {
+            backup.servers.mapNotNullTo(this) { it.accountId }
+            backup.works.filter { it.origin == KAVITA }
+                .mapNotNullTo(this) { it.source?.let(::disconnectedAccountId) }
+        }
+        require(knownAccounts.size <= 1) { "The backup mixes Kavita accounts: $knownAccounts" }
     }
 
-    // What sending a position to Kavita needs (syncItem).
+    // What sending a position to Kavita needs (syncItem). Connected works name a server in the
+    // backup; kept disconnected works carry `disconnected:<accountId>:<versionId>`.
     private fun requireKavita(work: BackupWork, servers: Set<String>) {
-        require(work.source in servers) { "Kavita work ${work.id} names a server not in the backup" }
+        val source = requireNotNull(work.source) { "Kavita work ${work.id} has no source" }
+        val validSource = source in servers || isWellFormedDisconnectedSource(source, work.versionId)
+        require(validSource) { "Kavita work ${work.id} names a server not in the backup" }
         require(work.path.toIntOrNull() != null && work.remoteLibraryId != null) { "Kavita work ${work.id} has no series or library" }
         require(work.chapters.all { it.path.toIntOrNull() != null && it.remoteVolumeId != null }) {
             "A chapter of Kavita work ${work.id} has no id or volume"
@@ -1504,8 +1585,38 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
         // The source of restored local works until a folder is read: no folder address can be it,
         // as an address always has a scheme.
         private const val RESTORED = "restored"
+        // Prefix for Kavita versions kept after disconnecting: `disconnected:<accountId>:<versionId>`,
+        // or `disconnected::<versionId>` when the account was unknown, so the account survives
+        // without a schema change and versions never collide on (origin, source, path).
+        private const val DISCONNECTED_PREFIX = "disconnected:"
         private const val TO_SEND = "TO_SEND"
         private const val SENT_UNCONFIRMED = "SENT_UNCONFIRMED"
+
+        private fun disconnectedPrefix(accountId: Int?): String =
+            "$DISCONNECTED_PREFIX${accountId?.toString().orEmpty()}:"
+
+        private fun disconnectedAccountId(source: String): Int? {
+            if (!source.startsWith(DISCONNECTED_PREFIX)) return null
+            val rest = source.removePrefix(DISCONNECTED_PREFIX)
+            val separator = rest.indexOf(':')
+            if (separator < 0) return null
+            return rest.substring(0, separator).toIntOrNull()
+        }
+
+        // Disconnected works carry `disconnected:<accountId>:<versionId>`, with empty `<accountId>`
+        // when the account was unknown.
+        private fun isWellFormedDisconnectedSource(source: String, versionId: String): Boolean {
+            if (!source.startsWith(DISCONNECTED_PREFIX)) return false
+            val rest = source.removePrefix(DISCONNECTED_PREFIX)
+            val separator = rest.indexOf(':')
+            if (separator < 0) return false
+            val accountText = rest.substring(0, separator)
+            val versionText = rest.substring(separator + 1)
+            if (versionText.isEmpty() || versionText != versionId) return false
+            if (accountText.isEmpty()) return true
+            val parsed = accountText.toIntOrNull() ?: return false
+            return parsed >= 0 && parsed.toString() == accountText
+        }
 
         private fun formatOf(content: UnitContent): ChapterFormat = when (content) {
             UnitContent.Archive -> ChapterFormat.ARCHIVE

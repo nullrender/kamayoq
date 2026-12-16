@@ -20,3 +20,6 @@ UPDATE kavita_server SET address = ?, last_version = ?, account_id = ? WHERE id 
 
 anyServer:
 SELECT EXISTS (SELECT 1 FROM kavita_server);
+
+deleteAll:
+DELETE FROM kavita_server;

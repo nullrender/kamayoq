@@ -42,3 +42,12 @@ INSERT OR REPLACE INTO chapter_progress
     (chapter_id, read_at, read_source, position_page, position_total, position_at, position_device, complete_reads,
      position_fraction, position_cfi)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+deleteOrigin:
+DELETE FROM chapter_progress
+WHERE chapter_id IN (
+    SELECT chapter.id
+    FROM chapter
+    JOIN work_version ON work_version.id = chapter.version_id
+    WHERE work_version.origin = ?
+);

@@ -34,3 +34,7 @@ INSERT OR IGNORE INTO work_image_look (work_id) VALUES (?);
 
 saveWork:
 UPDATE work_image_look SET mode = ? WHERE work_id = ?;
+
+deleteOrphanedWorks:
+DELETE FROM work_image_look
+WHERE work_id NOT IN (SELECT work_id FROM work_version);

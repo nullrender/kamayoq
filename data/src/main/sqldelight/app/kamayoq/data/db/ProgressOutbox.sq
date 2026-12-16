@@ -18,3 +18,20 @@ VALUES (?, ?, ?, ?, ?, ?);
 
 clear:
 DELETE FROM progress_outbox WHERE chapter_id = ?;
+
+pendingKavita:
+SELECT count(*)
+FROM progress_outbox
+JOIN chapter ON chapter.id = progress_outbox.chapter_id
+JOIN work_version ON work_version.id = chapter.version_id
+JOIN kavita_server ON kavita_server.id = work_version.source
+WHERE work_version.origin = 'kavita' AND chapter.replaced_by IS NULL;
+
+deleteOrigin:
+DELETE FROM progress_outbox
+WHERE chapter_id IN (
+    SELECT chapter.id
+    FROM chapter
+    JOIN work_version ON work_version.id = chapter.version_id
+    WHERE work_version.origin = ?
+);

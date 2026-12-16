@@ -78,3 +78,41 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?);
 -- (docs/decisions/backup-restore-2026-11-18.md, choice 5).
 adoptRestored:
 UPDATE work_version SET source = ? WHERE origin = 'local' AND source = ?;
+
+-- Kavita versions kept after disconnecting, ready to be adopted if the same account comes back.
+disconnectedKavita:
+SELECT work_version.id, work_version.work_id, work_version.present, work_version.path,
+    work_version.remote_library_id, work.title, work_version.source
+FROM work_version
+JOIN work ON work.id = work_version.work_id
+WHERE work_version.origin = 'kavita' AND work_version.source LIKE 'disconnected:%';
+
+disconnectedKavitaSources:
+SELECT source FROM work_version
+WHERE origin = 'kavita' AND source LIKE 'disconnected:%';
+
+isWorkFromConnectedKavita:
+SELECT EXISTS (
+    SELECT 1 FROM work_version
+    JOIN kavita_server ON kavita_server.id = work_version.source
+    WHERE work_version.work_id = ? AND work_version.origin = 'kavita' AND work_version.present = 1
+);
+
+connectedKavitaWorkIds:
+SELECT work_version.work_id
+FROM work_version
+JOIN kavita_server ON kavita_server.id = work_version.source
+WHERE work_version.origin = 'kavita' AND work_version.present = 1;
+
+adoptSource:
+UPDATE work_version SET source = ? WHERE id = ?;
+
+-- Each disconnected version carries the server's account id and its own id so kept works remember
+-- which account they came from and never collide on (origin, source, path).
+detachKavita:
+UPDATE work_version
+SET source = :prefix || id
+WHERE origin = 'kavita' AND source NOT LIKE 'disconnected:%';
+
+deleteOrigin:
+DELETE FROM work_version WHERE origin = ?;

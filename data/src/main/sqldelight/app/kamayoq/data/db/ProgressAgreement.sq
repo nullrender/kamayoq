@@ -24,3 +24,12 @@ VALUES (?, ?, ?, ?, ?, ?);
 -- The same agreed content, now read at another CFI here: the marker still matches it.
 moveLocalCfi:
 UPDATE progress_agreement SET local_cfi = ? WHERE chapter_id = ?;
+
+deleteOrigin:
+DELETE FROM progress_agreement
+WHERE chapter_id IN (
+    SELECT chapter.id
+    FROM chapter
+    JOIN work_version ON work_version.id = chapter.version_id
+    WHERE work_version.origin = ?
+);

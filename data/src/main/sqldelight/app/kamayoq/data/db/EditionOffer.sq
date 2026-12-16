@@ -25,3 +25,7 @@ UPDATE OR IGNORE edition_offer SET path = ? WHERE version_id = ? AND path = ?;
 
 isOpen:
 SELECT EXISTS (SELECT 1 FROM edition_offer WHERE version_id = ? AND path = ?);
+
+deleteOrigin:
+DELETE FROM edition_offer
+WHERE version_id IN (SELECT id FROM work_version WHERE origin = ?);

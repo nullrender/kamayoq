@@ -38,3 +38,7 @@ SELECT work_id, '', '', '', NULL, NULL, NULL FROM work_version WHERE id = ?;
 saveForVersion:
 UPDATE work_details SET authors = ?, summary = ?, tags = ?, publication = ?, missing = ?
 WHERE work_id = (SELECT work_id FROM work_version WHERE id = ?);
+
+deleteOrphaned:
+DELETE FROM work_details
+WHERE work_id NOT IN (SELECT work_id FROM work_version);

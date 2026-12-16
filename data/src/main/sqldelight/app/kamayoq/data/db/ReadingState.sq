@@ -33,3 +33,17 @@ FROM chapter
 JOIN work_version ON work_version.id = chapter.version_id
 JOIN work ON work.id = work_version.work_id
 WHERE chapter.id = ?;
+
+clearMarkForOrigin:
+UPDATE reading_state
+SET mark_chapter_id = NULL, mark_fraction = NULL
+WHERE mark_chapter_id IN (
+    SELECT chapter.id
+    FROM chapter
+    JOIN work_version ON work_version.id = chapter.version_id
+    WHERE work_version.origin = ?
+);
+
+deleteOrphaned:
+DELETE FROM reading_state
+WHERE work_id NOT IN (SELECT work_id FROM work_version);

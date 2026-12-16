@@ -22,6 +22,10 @@ class KavitaChapterFiles(
 
     private val locks = ConcurrentHashMap<String, Any>()
 
+    // Held only around file renames and deleteAll (never during network I/O), so a cancelled download
+    // can never land on disk after disconnect clears the folders.
+    private val fileOps = Any()
+
     // Made once per process: a draft here was left by one that died, and no attempt reuses it.
     init {
         listOfNotNull(folder, downloads).forEach { place ->
@@ -63,12 +67,18 @@ class KavitaChapterFiles(
             if (target.exists()) return@synchronized false
             target.parentFile.mkdirs()
             val cached = File(folder, nameOf(chapter))
-            if (cached.exists() && !chapter.needsContentCheck && cached.renameTo(target)) return@synchronized true
+            if (cached.exists() && !chapter.needsContentCheck) {
+                val moved = synchronized(fileOps) { stillWanted() && cached.renameTo(target) }
+                if (moved) return@synchronized true
+            }
             val draft = File.createTempFile("chapter-${chapter.path}-", ".part", target.parentFile)
             try {
                 val (address, key) = server()
                 client.download(address, key, chapter.path, draft, stillWanted)
-                if (!draft.renameTo(target)) throw IOException("Could not keep the chapter ${chapter.path}")
+                synchronized(fileOps) {
+                    if (!stillWanted()) throw IOException("Download of chapter ${chapter.path} was cancelled")
+                    if (!draft.renameTo(target)) throw IOException("Could not keep the chapter ${chapter.path}")
+                }
                 true
             } finally {
                 draft.delete()
@@ -78,9 +88,18 @@ class KavitaChapterFiles(
 
     /** Deletes every copy of [chapter] on this device and returns the bytes freed. */
     fun delete(chapter: StoredChapter): Long = synchronized(locks.computeIfAbsent(chapter.path) { Any() }) {
-        listOfNotNull(downloadedFile(chapter), File(folder, nameOf(chapter))).filter(File::exists).sumOf { copy ->
-            val bytes = copy.length()
-            if (copy.delete()) bytes else 0L
+        synchronized(fileOps) {
+            listOfNotNull(downloadedFile(chapter), File(folder, nameOf(chapter))).filter(File::exists).sumOf { copy ->
+                val bytes = copy.length()
+                if (copy.delete()) bytes else 0L
+            }
+        }
+    }
+
+    /** Deletes every cached and downloaded Kavita copy inside the app's own folders. */
+    fun deleteAll() = synchronized(fileOps) {
+        listOfNotNull(downloads, folder).forEach { place ->
+            place.listFiles()?.filter(File::isFile)?.forEach(File::delete)
         }
     }
 
@@ -106,7 +125,10 @@ class KavitaChapterFiles(
         return try {
             val (address, key) = server()
             client.download(address, key, chapter.path, draft, stillWanted)
-            if (!draft.renameTo(kept)) throw IOException("Could not keep the chapter ${chapter.path}")
+            synchronized(fileOps) {
+                if (!stillWanted()) throw IOException("Download of chapter ${chapter.path} was cancelled")
+                if (!draft.renameTo(kept)) throw IOException("Could not keep the chapter ${chapter.path}")
+            }
             KavitaChapterFile(kept, outdated = false)
         } catch (e: IOException) {
             if (!kept.exists()) throw e

@@ -17,15 +17,38 @@ data class KavitaDisconnectSummary(
 class KavitaDisconnect(
     private val store: LibraryStore,
     private val files: KavitaChapterFiles,
-    private val deleteKey: () -> Unit,
+    private val deleteKey: (deleteWorks: Boolean) -> Unit,
     private val covers: WorkCovers? = null,
 ) {
+    constructor(
+        store: LibraryStore,
+        files: KavitaChapterFiles,
+        deleteKey: () -> Unit,
+        covers: WorkCovers? = null,
+    ) : this(store, files, { _: Boolean -> deleteKey() }, covers)
+
     /** Counts Kavita's works, downloaded chapters and unsent progress for the confirmation. */
-    fun summary(): KavitaDisconnectSummary = KavitaDisconnectSummary(0, 0, 0)
+    fun summary(): KavitaDisconnectSummary = store.atOneMoment {
+        val kavitaWorks = store.works().filter { it.origin == LibraryStore.KAVITA }
+        val downloaded = kavitaWorks.sumOf { work -> store.chapters(work.id).count(files::isDownloaded) }
+        KavitaDisconnectSummary(
+            works = kavitaWorks.size,
+            downloadedChapters = downloaded,
+            pendingProgress = store.pendingKavitaProgress(),
+        )
+    }
 
     /**
      * Removes the Kavita server and key; when [deleteWorks] is true, removes Kavita's works,
      * their downloaded copies and their covers as well. Local works stay untouched.
      */
-    fun run(deleteWorks: Boolean = false) = Unit
+    fun run(deleteWorks: Boolean = false) {
+        // Drop the key first so a crash midway never leaves credentials behind without a server.
+        deleteKey(deleteWorks)
+        val removedWorkIds = store.disconnectKavitaWorkIds(deleteWorks)
+        if (deleteWorks) {
+            files.deleteAll()
+            covers?.let { coverStore -> removedWorkIds.forEach(coverStore::drop) }
+        }
+    }
 }

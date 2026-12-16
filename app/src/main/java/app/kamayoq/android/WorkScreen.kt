@@ -124,6 +124,7 @@ internal fun WorkScreen(
     onBack: () -> Unit,
 ) {
     var work by remember(workId) { mutableStateOf<StoredWork?>(null) }
+    var workConnected by remember(workId) { mutableStateOf(false) }
     var chapters by remember(workId) { mutableStateOf<List<ChapterRow>>(emptyList()) }
     var resume by remember(workId) { mutableStateOf<StoredChapter?>(null) }
     var others by remember(workId) { mutableStateOf<List<StoredAlternative>>(emptyList()) }
@@ -275,13 +276,14 @@ internal fun WorkScreen(
     val allDownloads = kavitaSync?.downloads?.collectAsState()
     val downloading = allDownloads?.value?.get(workId)
     LaunchedEffect(workId, progressVersion, usedOther, answered, marked) {
-        val loaded = withContext(Dispatchers.IO) {
+        val (loaded, connected) = withContext(Dispatchers.IO) {
             Triple(
                 store.works().firstOrNull { it.id == workId },
                 store.chapters(workId).map { ChapterRow(it, store.progress(it.id), kavitaSync?.isDownloaded(it) == true) },
                 store.resumeChapter(workId)?.takeIf { it.present },
-            )
+            ) to store.isWorkFromConnectedKavita(workId)
         }
+        workConnected = connected
         work = loaded.first
         chapters = loaded.second
         resume = loaded.third
@@ -326,10 +328,11 @@ internal fun WorkScreen(
         val continueAt = ContinueTargets.of(chapters.map { ChapterReading(it.chapter.id, it.progress) }, resume?.id)
         val target = continueAt?.let { at -> chapters.first { it.chapter.id == at.chapterId }.chapter }
         val fromKavita = work?.origin == LibraryStore.KAVITA && kavitaSync != null
+        val canDownload = fromKavita && workConnected
         // The two sides went to different chapters: where to reopen is the person's (contract, case 5).
         val crossing = others.firstOrNull { it.reason == LibraryStore.CONFLICT && resume != null && it.chapterId != resume?.id }
         val here = resume
-        if (downloadSheet) {
+        if (downloadSheet && canDownload) {
             val resumeAt = chapters.indexOfFirst { it.chapter.id == resume?.id }.coerceAtLeast(0)
             // Only what the reader opens is offered, so each option counts what would come.
             val offered = chapters.filter { kavitaSync?.canDownload(it.chapter) == true }
@@ -352,7 +355,13 @@ internal fun WorkScreen(
                 // One chapter is "it", not "them": a plural would need the count in the text, which it does not say.
                 text = {
                     val size = Formatter.formatShortFileSize(LocalContext.current, bytes)
-                    Text(stringResource(if (doomed.size == 1) R.string.delete_download_text else R.string.delete_downloads_text, size))
+                    val message = when {
+                        canDownload && doomed.size == 1 -> R.string.delete_download_text
+                        canDownload -> R.string.delete_downloads_text
+                        doomed.size == 1 -> R.string.delete_disconnected_download_text
+                        else -> R.string.delete_disconnected_downloads_text
+                    }
+                    Text(stringResource(message, size))
                 },
                 confirmButton = {
                     TextButton(onClick = {
@@ -412,8 +421,8 @@ internal fun WorkScreen(
             item(key = "state") {
                 // Apart from the cover above, as the board's actions are, not touching it.
                 Row(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // Download only where the origin offers it: a local file is already on the device (FEATURES, part 4).
-                    if (fromKavita) {
+                    // Download only when this work belongs to the connected Kavita server.
+                    if (canDownload) {
                         OutlinedButton(onClick = { downloadSheet = true }, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
                             Text(stringResource(R.string.download))
                         }
@@ -590,12 +599,12 @@ internal fun WorkScreen(
                 onRead = { mark(selection.toList(), read = true, R.plurals.marked_read) },
                 onUnread = { mark(selection.toList(), read = false, R.plurals.marked_unread) },
                 onEarlier = { before -> mark(chapters.take(before).map { it.chapter.id }, read = true, R.plurals.marked_previous) },
-                onDownload = if (fromKavita) {
+                onDownload = if (canDownload) {
                     { download(chapters.filter { it.chapter.id in selection }) }
                 } else {
                     null
                 },
-                onDeleteDownloads = if (fromKavita) {
+                onDeleteDownloads = if (fromKavita && (workConnected || chapters.any { it.downloaded })) {
                     { askToDelete(chapters.filter { it.chapter.id in selection }) }
                 } else {
                     null
@@ -651,13 +660,17 @@ private fun SelectionBar(
                 Text(stringResource(R.string.selection_unread))
             }
         }
-        if (onDownload != null && onDeleteDownloads != null) {
+        if (onDownload != null || onDeleteDownloads != null) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onDownload, enabled = count > 0, colors = actions, modifier = Modifier.weight(1f).sizeIn(minHeight = 48.dp)) {
-                    Text(stringResource(R.string.download))
+                if (onDownload != null) {
+                    OutlinedButton(onClick = onDownload, enabled = count > 0, colors = actions, modifier = Modifier.weight(1f).sizeIn(minHeight = 48.dp)) {
+                        Text(stringResource(R.string.download))
+                    }
                 }
-                OutlinedButton(onClick = onDeleteDownloads, enabled = count > 0, colors = actions, modifier = Modifier.weight(1f).sizeIn(minHeight = 48.dp)) {
-                    Text(stringResource(R.string.selection_delete_downloads))
+                if (onDeleteDownloads != null) {
+                    OutlinedButton(onClick = onDeleteDownloads, enabled = count > 0, colors = actions, modifier = Modifier.weight(1f).sizeIn(minHeight = 48.dp)) {
+                        Text(stringResource(R.string.selection_delete_downloads))
+                    }
                 }
             }
         }

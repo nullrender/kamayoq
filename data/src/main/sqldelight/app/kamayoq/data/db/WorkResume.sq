@@ -23,3 +23,7 @@ WHERE work_version.work_id = ?;
 
 resumeOfVersion:
 SELECT chapter_id FROM work_resume WHERE version_id = ?;
+
+deleteOrigin:
+DELETE FROM work_resume
+WHERE version_id IN (SELECT id FROM work_version WHERE origin = ?);

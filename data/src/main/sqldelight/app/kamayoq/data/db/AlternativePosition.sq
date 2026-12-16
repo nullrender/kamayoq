@@ -35,3 +35,7 @@ JOIN chapter ON chapter.id = alternative_position.chapter_id
 -- A chapter replaced or gone has nothing to go back to: its reading stays stored (rule E1).
 WHERE work_version.work_id = ? AND chapter.replaced_by IS NULL AND chapter.present = 1
 ORDER BY alternative_position.reason;
+
+deleteOrigin:
+DELETE FROM alternative_position
+WHERE version_id IN (SELECT id FROM work_version WHERE origin = ?);

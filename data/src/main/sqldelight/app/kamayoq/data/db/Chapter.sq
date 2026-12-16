@@ -201,8 +201,23 @@ FROM chapter
 JOIN work_version ON work_version.id = chapter.version_id
 LEFT JOIN progress_agreement ON progress_agreement.chapter_id = chapter.id
 LEFT JOIN progress_outbox ON progress_outbox.chapter_id = chapter.id
-WHERE chapter.id = ? AND work_version.origin = 'kavita' AND chapter.present = 1 AND work_version.present = 1
+WHERE chapter.id = ? AND work_version.origin = 'kavita'
+    AND work_version.source NOT LIKE 'disconnected:%'
+    AND (
+        NOT EXISTS (SELECT 1 FROM kavita_server)
+        OR EXISTS (SELECT 1 FROM kavita_server WHERE kavita_server.id = work_version.source)
+    )
+    AND chapter.present = 1 AND work_version.present = 1
     AND chapter.format IN ('ARCHIVE', 'EPUB') AND chapter.page_count > 0 AND chapter.needs_check = 0;
+
+isFromConnectedKavita:
+SELECT EXISTS (
+    SELECT 1 FROM chapter
+    JOIN work_version ON work_version.id = chapter.version_id
+    JOIN kavita_server ON kavita_server.id = work_version.source
+    WHERE chapter.id = ? AND work_version.origin = 'kavita'
+        AND chapter.present = 1 AND work_version.present = 1
+);
 
 -- A chapter as a backup has it. The stamp is empty: the file's size and date were the old device's.
 restore:
@@ -225,3 +240,7 @@ FROM chapter
 JOIN work_version ON work_version.id = chapter.version_id
 WHERE work_version.work_id = ? AND chapter.arrived_at IS NOT NULL AND chapter.replaced_by IS NULL
     AND chapter.present = 1 AND work_version.present = 1;
+
+deleteOrigin:
+DELETE FROM chapter
+WHERE version_id IN (SELECT id FROM work_version WHERE origin = ?);

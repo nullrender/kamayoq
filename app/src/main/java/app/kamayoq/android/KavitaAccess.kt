@@ -144,6 +144,21 @@ class KavitaAccess(
     fun rememberedLibraries(): Map<Int, String> = preferences.getStringSet(LIBRARIES, emptySet()).orEmpty()
         .associate { it.substringBefore(':').toInt() to it.substringAfter(':') }
 
+    /**
+     * Drops the saved key and address, and invalidates any in-flight [connect] so a slow answer
+     * cannot write credentials back after disconnecting. Remembered library names stay when
+     * [forgetLibraries] is false, so kept Kavita works keep the second guard against another server
+     * with the same account id.
+     */
+    @Synchronized
+    fun clear(forgetLibraries: Boolean = true) {
+        attempts.incrementAndGet()
+        keys.delete()
+        val editor = preferences.edit().remove(ADDRESS)
+        if (forgetLibraries) editor.remove(LIBRARIES)
+        editor.apply()
+    }
+
     private fun deviceSecret(): SecretKey {
         val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
         return store.getKey(SECRET_ALIAS, null) as SecretKey? ?: newDeviceSecret()

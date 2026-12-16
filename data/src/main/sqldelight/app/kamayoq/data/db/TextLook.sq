@@ -64,3 +64,7 @@ WHERE work_id = ?;
 
 saveMode:
 UPDATE work_text_look SET mode = ? WHERE work_id = ?;
+
+deleteOrphanedWorks:
+DELETE FROM work_text_look
+WHERE work_id NOT IN (SELECT work_id FROM work_version);

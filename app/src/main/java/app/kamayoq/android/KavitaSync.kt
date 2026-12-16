@@ -11,6 +11,7 @@ import app.kamayoq.data.WorkCovers
 import app.kamayoq.data.kavita.KavitaChapterFile
 import app.kamayoq.data.kavita.KavitaChapterFiles
 import app.kamayoq.data.kavita.KavitaClient
+import app.kamayoq.data.kavita.KavitaDisconnect
 import app.kamayoq.data.kavita.KavitaDisconnectSummary
 import app.kamayoq.data.kavita.KavitaImport
 import app.kamayoq.data.kavita.KavitaProgressSync
@@ -20,6 +21,7 @@ import java.io.File
 import java.io.IOException
 import java.time.Instant
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.read
 import kotlin.concurrent.write
@@ -40,12 +42,16 @@ class KavitaSync(
 ) : KavitaLibraryChoice {
     private val import = KavitaImport(client, store, covers)
     private val files = KavitaChapterFiles(client, chapterFolder, downloadFolder)
+    private val disconnect = KavitaDisconnect(store, files, { deleteWorks: Boolean -> access.clear(forgetLibraries = deleteWorks) }, covers)
+
+    // Raised on disconnect so any download or reader fetch in flight aborts and never writes on top.
+    private val session = AtomicLong(0)
 
     // One download at a time, in the order asked, apart from the screens that asked.
     private val downloading = Executors.newSingleThreadExecutor()
 
-    // The chapters asked for and not yet done, by id.
-    private val queued = mutableSetOf<String>()
+    // The chapters asked for and not yet done, by id with the session that queued them.
+    private val queued = mutableMapOf<String, Long>()
     private val progress = KavitaProgressSync(client, store)
 
     // Closings in the order they happen, apart from the screen that goes away.
@@ -134,6 +140,7 @@ class KavitaSync(
         val lock = connection.readLock()
         if (!lock.tryLock()) return ReaderTurn(token, null)
         return try {
+            if (store.kavitaServer() == null || store.syncItem(chapterId) == null) return ReaderTurn(token, null)
             ReaderTurn(token, progress.check(address(), key(), chapterId, token) as? KavitaSyncOutcome.Conflict)
         } catch (_: IOException) {
             ReaderTurn(token, null)
@@ -155,6 +162,7 @@ class KavitaSync(
         val current = store.currentEdition(chapterId)
         if (store.syncItem(current) == null) return
         connection.read {
+            if (store.kavitaServer() == null || store.syncItem(current) == null) return@read
             try {
                 progress.afterReading(address(), key(), current)
             } catch (e: IOException) {
@@ -193,30 +201,41 @@ class KavitaSync(
      * screen's own life; [downloads] says how it goes. Returns how many go in.
      */
     fun download(workId: String, chapters: List<StoredChapter>): Int {
+        if (!store.isWorkFromConnectedKavita(workId)) return 0
+        val mySession = session.get()
+        val connected = chapters.filter { canDownload(it) && store.isChapterFromConnectedKavita(it.id) }
         // A chapter already waiting or coming is not asked twice, so the count stays the work's.
         val wanted = synchronized(queued) {
-            chapters.filter(::canDownload).filterNot { files.isDownloaded(it) || it.id in queued }
-                .also { new -> queued += new.map { it.id } }
+            connected.filterNot { files.isDownloaded(it) || queued[it.id] == mySession }
+                .also { new -> new.forEach { queued[it.id] = mySession } }
         }
         if (wanted.isEmpty()) return 0
         // A new request while one runs adds to it; otherwise the count starts again.
         downloads.update { all ->
+            if (session.get() != mySession) return@update all
             val now = all[workId]?.takeIf { it.running }
             all + (workId to (now?.copy(total = now.total + wanted.size) ?: WorkDownloads(0, wanted.size, 0)))
         }
         downloading.execute {
             for (chapter in wanted) {
+                if (session.get() != mySession) {
+                    synchronized(queued) { if (queued[chapter.id] == mySession) queued.remove(chapter.id) }
+                    continue
+                }
                 val came = try {
-                    files.download(chapter, stillWanted = { true }) { connection.read { address() to key() } }
+                    files.download(chapter, stillWanted = { session.get() == mySession }) {
+                        connection.read { connectedServerFor(chapter.id) }
+                    }
                     true
                 } catch (e: Exception) {
                     // Any failure counts as one: an error that is not the network's would otherwise end
                     // this thread's loop and leave "Downloading" on the screen for good.
-                    Log.e("Kamayoq", "Downloading a chapter failed", e)
+                    if (session.get() == mySession) Log.e("Kamayoq", "Downloading a chapter failed", e)
                     false
                 } finally {
-                    synchronized(queued) { queued -= chapter.id }
+                    synchronized(queued) { if (queued[chapter.id] == mySession) queued.remove(chapter.id) }
                 }
+                if (session.get() != mySession) continue
                 downloads.update { all ->
                     val now = all[workId] ?: return@update all
                     all + (workId to if (came) now.copy(done = now.done + 1) else now.copy(failed = now.failed + 1))
@@ -238,9 +257,13 @@ class KavitaSync(
         return freed
     }
 
-    // Asked only when a download is needed: what is kept can be read with no usable key.
-    fun chapterFile(chapter: StoredChapter, stillWanted: () -> Boolean): KavitaChapterFile =
-        files.file(chapter, stillWanted) { connection.read { address() to key() } }
+    // Asked only when a download is needed: what is kept can be read with no usable key or server.
+    fun chapterFile(chapter: StoredChapter, stillWanted: () -> Boolean): KavitaChapterFile {
+        val mySession = session.get()
+        return files.file(chapter, { stillWanted() && session.get() == mySession }) {
+            connection.read { connectedServerFor(chapter.id) }
+        }
+    }
 
     override suspend fun load(): List<RemoteLibrary> = withContext(Dispatchers.IO) {
         connection.read { client.libraries(address(), key()) }
@@ -256,16 +279,33 @@ class KavitaSync(
     }
 
     /** Counts Kavita's works, downloaded chapters and unsent progress for the disconnect confirmation. */
-    fun disconnectSummary(): KavitaDisconnectSummary = KavitaDisconnectSummary(0, 0, 0)
+    fun disconnectSummary(): KavitaDisconnectSummary = disconnect.summary()
 
     /**
      * Disconnects the stored Kavita server and drops its key on this device. By default the works
      * and downloaded chapters stay; with [deleteWorks] true, they leave too.
      */
-    fun disconnect(deleteWorks: Boolean = false) = Unit
+    fun disconnect(deleteWorks: Boolean = false) {
+        // Stop in-flight downloads before waiting on the lock, so none keeps streaming or lands after delete.
+        session.incrementAndGet()
+        connection.write {
+            synchronized(queued) { queued.clear() }
+            downloads.value = emptyMap()
+            disconnect.run(deleteWorks)
+        }
+        changed()
+    }
 
     private fun changed() {
         changes.update { it + 1 }
+    }
+
+    // Unadopted works kept from a previous disconnect must never fetch from a connected server.
+    private fun connectedServerFor(chapterId: String): Pair<String, String> {
+        if (!store.isChapterFromConnectedKavita(chapterId)) {
+            throw IOException("Chapter does not belong to the connected Kavita")
+        }
+        return address() to key()
     }
 
     private fun address(): String = store.kavitaServer()?.address ?: throw IOException("No Kavita server")
