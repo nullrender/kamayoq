@@ -5,7 +5,7 @@ import { relocatedMessage, contentsOf, navigationQueue, chapterOf, chapterFracti
 import { elementOf, markerOf } from './markers.js'
 import { DEFAULT_LOOK, checkedLook, stylesOf, sidesOf, markAligned, hostBackgroundOf, hyphenatesIn, probeLanguage, applyReadableColors, refreshReadableColors } from './look.js'
 import { tapFraction } from './taps.js'
-import { anchorWithFallback, neighbourOf, withinSpan } from './moves.js'
+import { anchorWithFallback, itemInPieces, neighbourOf, withinSpan } from './moves.js'
 
 const send = message => kamayoqBridge.postMessage(JSON.stringify(message))
 // What tells where the reader is leaves in order: a place may wait for its chapter to be measured.
@@ -18,6 +18,7 @@ const navigate = navigationQueue()
 // A split file's chapters, for the bars' chapter moves and Go to inside a chapter.
 let chapterKeys = []
 let meter = null
+let currentItem = async location => (location ? (location.tocItem ?? null) : undefined)
 let currentLook = DEFAULT_LOOK
 
 // The settings panel's look: in the book's index before it opens, by command while it is open.
@@ -64,6 +65,8 @@ const open = async token => {
         send({ type: 'link', href: event.detail.href })
     })
     await view.open(book)
+    contents = withTocIds(contents, book.toc)
+    currentItem = tocLocator(contents)
     // Each section the book's own way first: alignment and indent leave its centered lines alone.
     view.renderer.addEventListener('load', ({ detail }) => {
         const doc = detail.doc
@@ -139,7 +142,6 @@ const open = async token => {
 const chapterMeter = chapters => {
     const sectionStarts = view.getSectionFractions()
     const targets = chapters.keys.map((key, chapter) => ({ key, chapter, section: view.resolveNavigation(key)?.index }))
-    const sizeOf = section => view.book.sections[section]?.size
     const measured = new Map()
     // One parse of a section measures every chapter that starts inside it, and the document goes. A
     // section too large to parse again leaves its chapters unmeasured.
@@ -166,33 +168,13 @@ const chapterMeter = chapters => {
         const inside = (await measure(section)).get(key)
         return inside === undefined ? null : from + inside * (to - from)
     }
-    // The section's units in the paginator's list, one per piece, in order.
-    const piecesOf = section => {
-        const id = view.book.sections[section]?.id
-        const units = view.renderer.sections
-        const first = units.findIndex(unit => unit.id === id)
-        let count = 0
-        while (first >= 0 && units[first + count]?.id === id) count++
-        return { first, count }
-    }
-    // The piece that holds each chapter's heading, read in the pieces' own markup: the paginator cuts
-    // a section by the length of its markup, which a share of its text does not follow. A section
-    // above MEASURED_SECTION is not read again for this.
     const headingPieces = new Map()
     const headingPieceOf = section => {
         if (!headingPieces.has(section)) headingPieces.set(section, (async () => {
-            if (!(sizeOf(section) <= MEASURED_SECTION)) return null
-            const { first, count } = piecesOf(section)
-            const wanted = targets.filter(target => target.section === section && target.key.includes('#'))
-            const found = new Map()
-            for (let piece = 0; piece < count; piece++) {
-                const html = await view.renderer.sections[first + piece].loadContent()
-                if (!html) continue
-                const doc = new DOMParser().parseFromString(html, 'text/html')
-                for (const { key } of wanted)
-                    if (!found.has(key) && view.book.getTOCFragment(doc, key.slice(key.indexOf('#') + 1))) found.set(key, piece)
-            }
-            return found
+            const wanted = targets
+                .filter(target => target.section === section && target.key.includes('#'))
+                .map(({ key }) => ({ key, fragment: key.slice(key.indexOf('#') + 1) }))
+            return findHeadingPieces(section, wanted)
         })().catch(() => null))
         return headingPieces.get(section)
     }
@@ -247,6 +229,121 @@ const PIECES_ABOVE = 512 * 1024
 // Above this a section is not parsed a second time to place its chapters: the fraction of a chapter
 // inside it stays unknown, and so does the chapter of a page whose piece shows no heading.
 const MEASURED_SECTION = 8 * 1024 * 1024
+
+const sizeOf = section => view.book?.sections?.[section]?.size
+
+// The section's units in the paginator's list, one per piece, in order.
+const piecesOf = section => {
+    const id = view.book?.sections?.[section]?.id
+    const units = view.renderer?.sections
+    if (id === undefined || !Array.isArray(units)) return { first: -1, count: 0 }
+    const first = units.findIndex(unit => unit.id === id)
+    let count = 0
+    while (first >= 0 && units[first + count]?.id === id) count++
+    return { first, count }
+}
+
+// The piece that holds each wanted heading, read in the pieces' own markup: the paginator cuts a
+// section by the length of its markup, which a share of its text does not follow. A section above
+// MEASURED_SECTION is not read again for this.
+const findHeadingPieces = async (section, wanted) => {
+    if (wanted.length === 0) return new Map()
+    if (!(sizeOf(section) <= MEASURED_SECTION)) return null
+    const { first, count } = piecesOf(section)
+    if (first < 0 || count <= 0) return null
+    const remaining = new Map()
+    for (const { key, fragment } of wanted) {
+        if (!remaining.has(key)) remaining.set(key, fragment)
+    }
+    const found = new Map()
+    for (let piece = 0; piece < count && remaining.size > 0; piece++) {
+        const html = await view.renderer.sections[first + piece].loadContent()
+        if (!html) continue
+        const doc = new DOMParser().parseFromString(html, 'text/html')
+        for (const [key, fragment] of remaining) {
+            if (view.book.getTOCFragment(doc, fragment)) {
+                found.set(key, piece)
+                remaining.delete(key)
+            }
+        }
+    }
+    return found
+}
+
+// TOCProgress assigns preorder ids onto book.toc during view.open(); copy them onto contents using
+// the same traversal cap as contentsOf so neighbourOf can step from destination-less group headings
+// and distinguish consecutive entries with the same destination.
+const withTocIds = (list, toc) => {
+    const ids = []
+    let visited = 0
+    const visit = (items, depth) => {
+        if (!Array.isArray(items) || depth > 16) return
+        for (const item of items) {
+            if (++visited > 5000) return
+            if (!item || typeof item !== 'object') continue
+            if (typeof item.href === 'string' && item.href.length && item.href.length <= 2048) {
+                ids.push(Number.isInteger(item.id) ? item.id : null)
+            }
+            visit(item.subitems, depth + 1)
+        }
+    }
+    visit(toc, 0)
+    return list.map((entry, i) => (ids[i] != null ? { ...entry, tocId: ids[i] } : entry))
+}
+
+// Finds the TOC item that owns the current page for chapter steps, even inside a chunked section
+// where TOCProgress misses headings in later pieces and falls back to the last item of the section.
+// Returns the owning item (or synthetic group), null before the first item of the book, or
+// undefined when a chunked section cannot be placed.
+const tocLocator = bookContents => {
+    const bySection = new Map()
+    const entriesIn = section => {
+        if (!bySection.has(section)) {
+            const here = []
+            for (const item of bookContents) {
+                if (view.resolveNavigation(item.href)?.index !== section) continue
+                const hash = item.href.indexOf('#')
+                const fragment = hash >= 0 ? (item.href.slice(hash + 1) || null) : null
+                here.push({ index: item.index, href: item.href, fragment })
+            }
+            bySection.set(section, here)
+        }
+        return bySection.get(section)
+    }
+    const headingPieces = new Map()
+    const headingPieceOf = (section, here) => {
+        if (!headingPieces.has(section)) headingPieces.set(section, (async () => {
+            const wanted = here
+                .filter(entry => entry.fragment)
+                .map(({ href, fragment }) => ({ key: href, fragment }))
+            return findHeadingPieces(section, wanted)
+        })().catch(() => null))
+        return headingPieces.get(section)
+    }
+    return async location => {
+        if (!location) return undefined
+        const section = location.section?.current
+        const { first, count } = piecesOf(section)
+        if (!(sizeOf(section) > PIECES_ABOVE) || count <= 1) return location.tocItem ?? null
+        const here = entriesIn(section)
+        if (here.length === 0) return location.tocItem ?? null
+        const range = location.range
+        const doc = range?.startContainer?.getRootNode()
+        if (!range || !doc) return undefined
+        const unit = view.renderer.unitIndexOf(doc)
+        if (unit < first || unit >= first + count) return undefined
+        const piece = unit - first
+        const positionOf = fragment => {
+            const element = view.book.getTOCFragment(doc, fragment)
+            return element ? range.comparePoint(element, 0) : null
+        }
+        const quick = itemInPieces(bookContents, here, positionOf, piece, null)
+        if (quick !== undefined) return quick
+        const pieces = await headingPieceOf(section, here)
+        if (!pieces) return undefined
+        return itemInPieces(bookContents, here, positionOf, piece, href => pieces.get(href))
+    }
+}
 
 // How much of a document's text comes before an element, from 0 to 1.
 const textBefore = (doc, element) => {
@@ -317,8 +414,14 @@ addEventListener('message', event => {
     let command
     try { command = JSON.parse(event.data) } catch { return }
     if (command?.type === 'step' && (command.by === 1 || command.by === -1)) {
-        const to = neighbourOf(contents, view.lastLocation?.tocItem?.href, command.by)
-        if (to !== null) navigate(() => view.goTo(contents[to].href))
+        // Resolve the current item inside the navigation queue so rapid taps wait for the previous
+        // jump's relocate and chunked sections can load piece headings before stepping.
+        navigate(async () => {
+            const current = await currentItem(view.lastLocation)
+            if (current === undefined) return
+            const to = neighbourOf(contents, current, command.by)
+            if (to !== null) await view.goTo(contents[to].href)
+        })
         return
     }
     if (command?.type === 'place' && typeof command.cfi === 'string' && command.cfi.startsWith('epubcfi(') && command.cfi.length <= 2048) {

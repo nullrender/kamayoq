@@ -1,15 +1,61 @@
 // Moves the bars and the Go to sheet ask for (slice 5).
 
-/**
- * The item of [contents] [by] steps from the one whose destination is [href], for a book's previous
- * and next chapter; null at either end or when the page is under no item.
- */
-export const neighbourOf = (contents, href, by) => {
-    if (!Array.isArray(contents) || contents.length === 0) return null
-    const at = typeof href === 'string' ? contents.findIndex(item => item.href === href) : -1
-    // Before the first item, the next chapter is the first one.
-    const to = at < 0 ? (by > 0 ? 0 : -1) : at + by
+// Steps from index [at] in direction [step], skipping entries that share [sameHref] so chapter
+// buttons do not stall on consecutive duplicate TOC destinations (e.g. a part and its first
+// chapter pointing to the same file).
+const stepPastSame = (contents, at, step, sameHref) => {
+    let to = at + step
+    while (to >= 0 && to < contents.length && contents[to].href === sameHref) to += step
     return to >= 0 && to < contents.length ? to : null
+}
+
+/**
+ * The item of [contents] [by] steps from [current] (a TOC item, a contents entry, a destination
+ * href, or null/undefined before the first item), for a book's previous and next chapter. Skips
+ * consecutive items with the same destination, places destination-less group headings by TOC
+ * order, and returns null at either end or when [current] cannot be placed.
+ */
+export const neighbourOf = (contents, current, by) => {
+    if (!Array.isArray(contents) || contents.length === 0) return null
+    const step = by > 0 ? 1 : by < 0 ? -1 : 0
+    if (step === 0) return null
+    // Before the first item, the next chapter is the first one.
+    if (current == null) return step > 0 ? 0 : null
+    if (typeof current === 'string') {
+        if (!current) return null
+        const at = contents.findIndex(item => item.href === current)
+        return at < 0 ? null : stepPastSame(contents, at, step, current)
+    }
+    if (typeof current !== 'object') return null
+
+    const tocId = Number.isInteger(current.tocId) ? current.tocId
+        : Number.isInteger(current.id) ? current.id : null
+    const href = typeof current.href === 'string' && current.href.length > 0 ? current.href : null
+
+    let at = contents.indexOf(current)
+    if (at < 0 && tocId !== null) at = contents.findIndex(item => item.tocId === tocId)
+    // Fall back to href matching only when TOC order cannot distinguish entries (either current has
+    // no TOC id, or contents carries none); otherwise a truncated or group entry keeps its place.
+    if (at < 0 && href !== null && (tocId === null || !contents.some(item => Number.isInteger(item.tocId)))) {
+        at = contents.findIndex(item => item.href === href)
+    }
+    if (at >= 0) return stepPastSame(contents, at, step, contents[at].href)
+    if (tocId === null) return null
+
+    // A destination-less group heading is absent from contents, so step by its preorder TOC id
+    // instead of falling back to item 0.
+    if (step > 0) {
+        for (let i = 0; i < contents.length; i++) {
+            const item = contents[i]
+            if (Number.isInteger(item.tocId) && item.tocId > tocId && (href === null || item.href !== href)) return i
+        }
+        return null
+    }
+    for (let i = contents.length - 1; i >= 0; i--) {
+        const item = contents[i]
+        if (Number.isInteger(item.tocId) && item.tocId < tocId && (href === null || item.href !== href)) return i
+    }
+    return null
 }
 
 /** The place in the book [value] of the way into a chapter that runs from [start] to [end]; null when either is not known. */
@@ -55,10 +101,63 @@ export const anchorWithFallback = (place, fallback) => doc => {
     return anchorIn(doc, fallback) ?? 0
 }
 
+// The TOC owner before the first entry of a section: the preceding navigable entry, a synthetic
+// destination-less group when TOC ids have a gap right before it (matching TOCProgress's prev),
+// or null before the first item of the book.
+const beforeSection = (contents, first) => {
+    const firstIndex = first?.index
+    if (!Number.isInteger(firstIndex) || firstIndex < 0) return undefined
+    const firstItem = contents[firstIndex]
+    const firstTocId = Number.isInteger(firstItem?.tocId) ? firstItem.tocId : null
+    if (firstIndex === 0) {
+        return firstTocId !== null && firstTocId > 0 ? { id: firstTocId - 1, href: null } : null
+    }
+    const prev = contents[firstIndex - 1]
+    if (!prev) return null
+    if (firstTocId !== null && Number.isInteger(prev.tocId) && firstTocId > prev.tocId + 1) {
+        return { id: firstTocId - 1, href: null }
+    }
+    return prev
+}
+
 /**
  * The item of [contents] that owns the current page of a chunked section, when TOCProgress would
  * otherwise name the last item of the whole section because later headings are empty placeholders.
  * Returns the owning item (or a synthetic `{ id, href: null }` for a destination-less group), null
  * before the first item of the book, or undefined when the chunk cannot be placed.
  */
-export const itemInPieces = (contents, here, positionOf, piece, pieceOf) => undefined
+export const itemInPieces = (contents, here, positionOf, piece, pieceOf) => {
+    if (!Array.isArray(contents) || !Array.isArray(here) || here.length === 0) return undefined
+    const atPosition = typeof positionOf === 'function' ? positionOf : () => null
+    let shown = null
+    let sawAnchored = false
+    for (const entry of here) {
+        if (!entry?.fragment) {
+            // An unanchored entry starts at the top of the section: on piece 0 no earlier piece can
+            // supersede it, so it owns pages before the first heading without parsing other chunks.
+            if (piece === 0 && !sawAnchored) shown = contents[entry.index] ?? null
+            continue
+        }
+        const pos = atPosition(entry.fragment)
+        if (!Number.isFinite(pos)) continue
+        if (pos > 0) break
+        sawAnchored = true
+        shown = contents[entry.index] ?? null
+    }
+    if (shown !== null) return shown
+    if (!Number.isInteger(piece) || piece < 0) return undefined
+    if (piece === 0) return beforeSection(contents, here[0])
+    if (typeof pieceOf !== 'function') return undefined
+    let started = null
+    let startedAt = -Infinity
+    for (const entry of here) {
+        if (!entry) continue
+        // An unanchored entry begins before every piece; a heading absent from all pieces is skipped.
+        const at = entry.fragment ? pieceOf(entry.href) : -1
+        if (Number.isInteger(at) && at < piece && at >= startedAt) {
+            startedAt = at
+            started = contents[entry.index] ?? null
+        }
+    }
+    return started ?? beforeSection(contents, here[0])
+}
