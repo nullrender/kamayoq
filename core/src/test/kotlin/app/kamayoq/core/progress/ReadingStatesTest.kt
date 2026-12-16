@@ -165,6 +165,22 @@ class ReadingStatesTest {
     }
 
     @Test
+    fun `dado livro de volume único lido até o fim e pausado numa releitura em 40 por cento, quando avança a 41 por cento, então volta a Lendo`() {
+        val mark = StateMark(chapter, BasisPoints.fromStored(4_000))
+        val readMark = ReadMark(at, ReadMarkSource.READ_TO_END)
+
+        assertEquals(ReadingState.READING, bookSave(ReadingState.ON_HOLD, from = 4_000, to = 4_100, mark = mark, readMark = readMark))
+    }
+
+    @Test
+    fun `dado livro de volume único lido até o fim e pausado numa releitura em 40 por cento, quando relê de 10 por cento a 30 por cento, então continua em pausa`() {
+        val mark = StateMark(chapter, BasisPoints.fromStored(4_000))
+        val readMark = ReadMark(at, ReadMarkSource.READ_TO_END)
+
+        assertNull(bookSave(ReadingState.ON_HOLD, from = 1_000, to = 3_000, mark = mark, readMark = readMark))
+    }
+
+    @Test
     fun `dado um livro abandonado, quando passa de 50 por cento, então o estado fica`() {
         assertNull(bookSave(ReadingState.DROPPED, from = 0, to = 5_000))
     }
