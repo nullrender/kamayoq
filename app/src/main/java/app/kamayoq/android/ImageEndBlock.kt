@@ -1,5 +1,6 @@
 package app.kamayoq.android
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,10 +10,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -81,6 +84,15 @@ internal fun ImageEndBlock(
                 modifier = Modifier.heightIn(min = 48.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = palette.text, contentColor = palette.background),
             ) { Text(stringResource(R.string.reader_back_to_work)) }
+            onMarkCompleted?.let {
+                OutlinedButton(
+                    onClick = it,
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                    // Palette colors directly: the reader can render without KamayoqTheme.
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.action),
+                    border = BorderStroke(1.dp, palette.secondaryText),
+                ) { Text(stringResource(R.string.mark_completed)) }
+            }
             onChapters?.let { TextButton(onClick = it, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.reader_chapters)) } }
         }
     }

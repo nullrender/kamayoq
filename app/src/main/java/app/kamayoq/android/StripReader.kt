@@ -14,15 +14,22 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -101,6 +108,7 @@ fun ImageReader(
     rightToLeftHint: Boolean = false,
     onRightToLeftHintSeen: () -> Unit = {},
     onMarkCompleted: (() -> Unit)? = null,
+    notices: SnackbarHostState? = null,
 ) {
     // Kept with the screen's saved state: a screen made again (the phone turned) goes on with this
     // opening, at its place and with what it counted, instead of a new opening from the saved progress.
@@ -215,7 +223,12 @@ fun ImageReader(
             if (showControls && !hintShowing) {
                 val placeText = place?.let { stringResource(R.string.reader_chapter_of, it.number, it.total) }
                 ImageReaderTopBar(title, placeText, mode, onBack, Modifier.align(Alignment.TopCenter).safeDrawingPadding())
-                Column(modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { controlsHeight = it.height }.safeDrawingPadding()) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .onSizeChanged { controlsHeight = it.height }
+                        .safeDrawingPadding(),
+                ) {
                     ImageReaderBottomBar(
                         page = shownPage,
                         total = chapter.pages.size,
@@ -229,6 +242,21 @@ fun ImageReader(
                         onMode = { quickOpen = true },
                         onSettings = { settingsOpen = true },
                     )
+                }
+            }
+            // Above the bottom bars and the end block so Undo stays reachable whether controls show or not.
+            notices?.let {
+                val snackbarInsets = if (showControls && !hintShowing) {
+                    Modifier
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                        .padding(bottom = with(LocalDensity.current) { controlsHeight.toDp() })
+                } else {
+                    Modifier.windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+                    )
+                }
+                CompositionLocalProvider(LocalLayoutDirection provides systemDirection) {
+                    SnackbarHost(it, modifier = Modifier.align(Alignment.BottomCenter).then(snackbarInsets))
                 }
             }
             if (hintShowing) {

@@ -14,6 +14,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -28,13 +30,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.kamayoq.core.kavita.KavitaProgress
 import app.kamayoq.core.library.ChapterFormat
 import app.kamayoq.core.library.FolderConvention
+import app.kamayoq.core.library.Publication
 import app.kamayoq.core.library.WorkType
 import app.kamayoq.core.progress.ChapterProgress
+import app.kamayoq.core.progress.ReadingState
+import app.kamayoq.core.progress.ReadingStates
 import app.kamayoq.core.progress.StripPosition
 import app.kamayoq.core.progress.TextPosition
 import app.kamayoq.core.progress.strip
@@ -95,6 +101,8 @@ private sealed interface Opening {
         val mode: ReaderFlow?,
         val rows: List<ReaderChapterRow>?,
         val hintSeen: Boolean,
+        val publication: Publication,
+        val readingState: ReadingState?,
     ) : Opening
 
     /** A compiled novel: one file read across its chapters; [next] is the chapter after the file. */
@@ -111,6 +119,8 @@ private sealed interface Opening {
         val mode: ReaderFlow?,
         val rows: List<ReaderChapterRow>?,
         val hintSeen: Boolean,
+        val publication: Publication,
+        val readingState: ReadingState?,
     ) : Opening
 
     /** In a book, [sections] says the pages are sections. */
@@ -136,6 +146,9 @@ private sealed interface Opening {
         val chapterName: String,
         val workTitle: String?,
         val rightToLeftHintSeen: Boolean,
+        val type: WorkType,
+        val publication: Publication,
+        val readingState: ReadingState?,
     ) : Opening
 }
 
@@ -244,6 +257,53 @@ fun ReaderHost(
     var readFromNow by rememberSaveable(chapterId) { mutableStateOf<String?>(null) }
     var countedNow by rememberSaveable(chapterId) { mutableStateOf(arrayListOf<String>()) }
     val scope = rememberCoroutineScope()
+    val notices = remember(chapterId) { SnackbarHostState() }
+    val resources = LocalResources.current
+    var readingState by remember(state) {
+        mutableStateOf(
+            when (val opened = state) {
+                is Opening.ReadyText -> opened.readingState
+                is Opening.ReadySplit -> opened.readingState
+                is Opening.Ready -> opened.readingState
+                else -> null
+            },
+        )
+    }
+    var marking by remember(state) { mutableStateOf(false) }
+    fun markCompleted(turnsRound: Long) {
+        if (marking) return
+        marking = true
+        scope.launch {
+            var before: ReadingState? = null
+            var ran = false
+            try {
+                // Behind the reader's saves so the end-of-chapter write finishes before the
+                // person's choice reads the previous state and settles it.
+                opening.turns.ifLatest(turnsRound) {
+                    before = store.readingState(workId).state
+                    if (before != ReadingState.COMPLETED) {
+                        store.setReadingState(workId, ReadingState.COMPLETED)
+                    }
+                    ran = true
+                }
+            } finally {
+                marking = false
+            }
+            if (!ran) return@launch
+            readingState = ReadingState.COMPLETED
+            if (before == ReadingState.COMPLETED) return@launch
+            val message = resources.getString(R.string.state_changed, resources.getString(stateName(ReadingState.COMPLETED)))
+            val answer = notices.showUndoNotice(message, resources.getString(R.string.undo))
+            if (answer == SnackbarResult.ActionPerformed) {
+                var undone = false
+                opening.turns.ifLatest(turnsRound) {
+                    store.setReadingState(workId, before)
+                    undone = true
+                }
+                if (undone) readingState = before
+            }
+        }
+    }
     fun thenReopen(change: () -> Unit) {
         state = Opening.Loading
         scope.launch {
@@ -316,6 +376,7 @@ fun ReaderHost(
             val novel = current.type == WorkType.NOVELS
             val at = current.order.indexOf(current.text.chapterId)
             val previous = current.order.getOrNull(at - 1).takeIf { novel }
+            val offerMark = ReadingStates.offerMarkCompleted(readingState, current.type, current.publication, isLast = current.next == null)
             TextReader(
                 current.text.archive, current.title, reading, onSave = save, onBack = onBack, type = current.type, end = end,
                 chapter = ChapterPlace(at + 1, current.order.size).takeIf { novel && at >= 0 },
@@ -330,6 +391,8 @@ fun ReaderHost(
                 settings = current.settings,
                 onSettings = { kept -> keepSettings(store, opening.turns, current.round, current.workId, kept) },
                 onFlow = { kept -> keepMode(store, opening.turns, current.round, current.workId, kept) },
+                onMarkCompleted = if (offerMark) { { markCompleted(current.round) } } else null,
+                notices = notices,
             )
         }
         is Opening.ReadySplit -> {
@@ -354,6 +417,7 @@ fun ReaderHost(
             }
             val end = TextEnd.Chapter(current.next?.name) { current.next?.let { onOpenChapter(it.id) } }
             val before = current.order.getOrNull(current.order.indexOf(ids.first()) - 1)
+            val offerMark = ReadingStates.offerMarkCompleted(readingState, current.type, current.publication, isLast = current.next == null)
             TextReader(
                 current.text.archive, current.title, session, onBack = onBack, type = current.type, end = end,
                 chapterOf = { inFile ->
@@ -372,6 +436,8 @@ fun ReaderHost(
                 settings = current.settings,
                 onSettings = { kept -> keepSettings(store, opening.turns, current.round, current.workId, kept) },
                 onFlow = { kept -> keepMode(store, opening.turns, current.round, current.workId, kept) },
+                onMarkCompleted = if (offerMark) { { markCompleted(current.round) } } else null,
+                notices = notices,
             )
         }
         is Opening.Conflict -> {
@@ -387,6 +453,7 @@ fun ReaderHost(
         }
         is Opening.Ready -> {
             var noticeOpen by remember(current) { mutableStateOf(true) }
+            val offerMark = ReadingStates.offerMarkCompleted(readingState, current.type, current.publication, isLast = current.next == null)
             Box(modifier = Modifier.fillMaxSize()) {
                 ImageReader(
                     store = store,
@@ -408,6 +475,8 @@ fun ReaderHost(
                     onPreviousChapter = current.before?.let { { onOpenChapter(it.id) } },
                     onNext = { current.next?.let { onOpenChapter(it.id) } },
                     onBack = onBack,
+                    onMarkCompleted = if (offerMark) { { markCompleted(current.round) } } else null,
+                    notices = notices,
                 )
                 val previous = current.previous
                 if (previous != null && noticeOpen) {
@@ -648,19 +717,23 @@ private fun openChapter(
         // Found by path: when the file changed, the chapter read now has a new identifier.
         val index = chapters.indexOfFirst { it.path == chapter.path }
         val work = store.works().firstOrNull { it.id == workId }
+        val details = store.details(workId)
         val title = listOfNotNull(work?.title, chapter.name).joinToString(" · ")
         // Only while the position is still the server's: reading here makes it this device's.
         val moved = store.progress(opened.chapterId).position?.device == KavitaProgress.DEVICE
         val previous = store.alternatives(workId)
             .firstOrNull { moved && it.reason == LibraryStore.PREVIOUS && it.chapterId == opened.chapterId }
         return Opening.Ready(
-            opened, title, chapters.getOrNull(index + 1), previous, turn.token, round, store.imageMode(workId, ImageModeDetection.detect(imageSignals(opened, store.details(workId).tags)).mode),
+            opened, title, chapters.getOrNull(index + 1), previous, turn.token, round, store.imageMode(workId, ImageModeDetection.detect(imageSignals(opened, details.tags)).mode),
             before = chapters.getOrNull(index - 1),
             place = ChapterPlace(index + 1, chapters.size).takeIf { index >= 0 },
             rows = imageChapterRows(store, chapters),
             chapterName = chapter.name,
             workTitle = work?.title,
             rightToLeftHintSeen = store.rightToLeftHintSeen(),
+            type = work?.type ?: WorkType.COMICS,
+            publication = details.publication,
+            readingState = store.readingState(workId).state,
         )
     } catch (e: Exception) {
         opened.release()
@@ -717,6 +790,8 @@ private fun openText(
         val stored = store.works().firstOrNull { it.id == workId }
         val work = stored?.title
         val type = stored?.type ?: WorkType.BOOKS
+        val publication = store.details(workId).publication
+        val readingState = store.readingState(workId).state
         // A local file to split is read across its chapters; the file itself says which they are now.
         var whole = text
         var name = chapter.name
@@ -725,7 +800,7 @@ private fun openText(
             when (val file = store.splitOpening(text.chapterId, SplitContents.of(text.archive))) {
                 is SplitOpening -> return Opening.ReadySplit(
                     text, work ?: chapter.name, file, round, type, afterFile, order, workId, store.textSettings(workId), store.textMode(workId),
-                    chapterRows(store, workId, type), store.pagesHintSeen(),
+                    chapterRows(store, workId, type), store.pagesHintSeen(), publication, readingState,
                 )
                 // A file that lost its division since the folder was read: one chapter took the
                 // place of the ones it had, and the reading is that chapter's from here on, with its
@@ -745,7 +820,7 @@ private fun openText(
         val marker = turn?.let { store.syncItem(whole.chapterId)?.knownPlace(progress.position as? TextPosition)?.marker }
         return Opening.ReadyText(
             whole, title, progress, round, turn, marker, type, nextNow, order, workId, store.textSettings(workId), store.textMode(workId),
-            chapterRows(store, workId, type), store.pagesHintSeen(),
+            chapterRows(store, workId, type), store.pagesHintSeen(), publication, readingState,
         )
     } catch (e: Exception) {
         text.release()

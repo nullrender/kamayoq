@@ -77,7 +77,8 @@ object ReadingStates {
         type: WorkType,
         publication: Publication,
         isLast: Boolean,
-    ): Boolean = false
+    ): Boolean = isLast && state != ReadingState.COMPLETED &&
+        (type == WorkType.BOOKS || publication.status == null || publication.status == PublicationStatus.CANCELLED)
 
     // A book is one long reading unit: a chapter's end would come too late, so it counts how far in.
     private fun bookAdvanced(chapterId: String, after: ChapterProgress, mark: StateMark?, threshold: Int): Boolean {

@@ -25,6 +25,9 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -113,6 +116,7 @@ fun TextReader(
     pagesHint: Boolean = false,
     onPagesHintSeen: () -> Unit = {},
     onMarkCompleted: (() -> Unit)? = null,
+    notices: SnackbarHostState? = null,
 ) {
     val save by rememberUpdatedState(onSave)
     val session = remember(reading) { WholeText(reading) { save(it) } }
@@ -122,6 +126,7 @@ fun TextReader(
         settings = settings, onSettings = onSettings, onFlow = onFlow,
         chapterRows = chapterRows, chapterIdOf = { chapterId }, onOpenWorkChapter = onOpenWorkChapter,
         pagesHint = pagesHint, onPagesHintSeen = onPagesHintSeen, onMarkCompleted = onMarkCompleted,
+        notices = notices,
     )
 }
 
@@ -158,6 +163,7 @@ fun TextReader(
     pagesHint: Boolean = false,
     onPagesHintSeen: () -> Unit = {},
     onMarkCompleted: (() -> Unit)? = null,
+    notices: SnackbarHostState? = null,
 ) {
     val context = LocalContext.current
     // Checked before any WebView is made: below the floor the fork fails later, with no clear reason.
@@ -354,6 +360,8 @@ fun TextReader(
         TextReaderTopBar(title, progress, onBack, Modifier.align(Alignment.TopCenter).statusBarsPadding())
     }
     Column(modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) {
+        // Above the bottom bar and the end block so Undo stays reachable whether controls show or not.
+        notices?.let { SnackbarHost(it) }
         if (sectionFailure > 0 && problem == null && !hintShowing) {
             key(sectionFailure) {
                 TextReaderNotice(
@@ -535,6 +543,13 @@ private fun EndOfText(end: TextEnd, onTap: (Double) -> Unit, onMarkCompleted: ((
                         Text(stringResource(R.string.no_next_chapter), style = MaterialTheme.typography.bodyMedium)
                     }
                 }
+            }
+            val canMark = end is TextEnd.Book || (end is TextEnd.Chapter && end.nextName == null)
+            if (canMark && onMarkCompleted != null) {
+                OutlinedButton(
+                    onClick = onMarkCompleted,
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                ) { Text(stringResource(R.string.mark_completed)) }
             }
         }
     }
