@@ -1232,6 +1232,17 @@ class Loader {
     unloadItem(item) {
         this.unref(item?.href)
     }
+    // Kamayoq: read-only snapshot of retained blob URLs, cached XHTML sources and ref counts,
+    // so tests can check that unloaded sections release their loader entries and child resources.
+    retention() {
+        const refCounts = {}
+        for (const [href, count] of this.#refCount) refCounts[href] = count
+        return {
+            cachedHrefs: [...this.#cache.keys()].sort(),
+            xhtmlHrefs: [...this.#cacheXHTMLContent.values()].map(entry => entry.href).sort(),
+            refCounts,
+        }
+    }
     destroy() {
         for (const url of this.#cache.values()) URL.revokeObjectURL(url)
     }
@@ -1472,6 +1483,10 @@ ${doc.querySelector('parsererror').innerText}`)
             const json = atob(txt.slice(magic.length))
             return JSON.parse(json)
         }
+    }
+    // Kamayoq: read-only snapshot of the loader's retained entries and ref counts.
+    loaderRetention() {
+        return this.#loader?.retention() ?? { cachedHrefs: [], xhtmlHrefs: [], refCounts: {} }
     }
     destroy() {
         this.#loader?.destroy()

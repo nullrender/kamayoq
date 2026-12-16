@@ -51,6 +51,7 @@ class EpubFixturesTest {
             EpubFixtures.positions(),
             EpubFixtures.shortLeadPositions(),
             EpubFixtures.positionsCompiled(),
+            EpubFixtures.largeSections(),
             EpubFixtures.novel(),
         )
 
@@ -256,5 +257,20 @@ class EpubFixturesTest {
         } finally {
             file.delete()
         }
+    }
+
+    @Test
+    fun `dado o livro com várias seções grandes, então cada seção passa de 512 KiB e traz a própria folha de estilo`() {
+        val entries = entriesOf(EpubFixtures.largeSections())
+
+        assertEquals(3, Regex("<itemref ").findAll(entries.text("OEBPS/content.opf")).count())
+        for (number in 1..3) {
+            val section = entries.text("OEBPS/s$number.xhtml")
+            assertTrue(section.encodeToByteArray().size > 512 * 1024)
+            assertContains(section, """href="styles/s$number.css"""")
+            assertContains(section, """id="cap-$number-15"""")
+            assertContains(entries.text("OEBPS/styles/s$number.css"), "section $number")
+        }
+        assertContains(entries.text("OEBPS/nav.xhtml"), """href="s2.xhtml#cap-2-15"""")
     }
 }

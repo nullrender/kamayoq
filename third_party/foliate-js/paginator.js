@@ -2599,6 +2599,18 @@ export class Paginator extends HTMLElement {
         const size = view.element.getBoundingClientRect()[this.sideProp]
         return { start, end: start + size }
     }
+    // Kamayoq: read-only snapshot of chunk-split caches and mounted units per spine,
+    // so tests can check that large sections left behind release their split state.
+    chunkRetention() {
+        const mountedUnits = [...this.#views.keys()].sort((a, b) => a - b)
+        const mountedSpines = [...new Set(mountedUnits.map(index => this.#spineOf(index)))].sort((a, b) => a - b)
+        return {
+            cachedSpines: [...this.#chunkCache.keys()].sort((a, b) => a - b),
+            splitSpines: [...this.#splits.keys()].sort((a, b) => a - b),
+            mountedSpines,
+            mountedUnits,
+        }
+    }
     setAttribute(name, value) {
         // The scrolled-mode scroll handler is debounced, so #anchor and
         // #primaryIndex can lag behind the user's actual viewport by up to

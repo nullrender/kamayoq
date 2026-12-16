@@ -295,6 +295,34 @@ object EpubFixtures {
     }
 
     /**
+     * EPUB 3 with [count] spine sections above the paginator's 512 KiB chunk threshold, each with
+     * its own stylesheet and unique words, for checking that large sections left behind release
+     * their chunk caches and loader entries.
+     */
+    fun largeSections(count: Int = 3): ByteArray {
+        require(count >= 2) { "largeSections needs at least two sections" }
+        val chapters = 1..40
+        val sections = (1..count).map { number ->
+            Section(
+                "s$number.xhtml",
+                "Volume $number",
+                numberedParts(number, "Capítulo", "cap-$number-", chapters, 42),
+                head = """<link rel="stylesheet" type="text/css" href="styles/s$number.css"/>""",
+            )
+        }
+        val toc = (1..count).flatMap { number ->
+            chapters.map { chapter -> TocItem("Volume $number - Capítulo $chapter", "s$number.xhtml#cap-$number-$chapter") }
+        }
+        val extraItems = (1..count).joinToString("\n") { number ->
+            """<item id="css$number" href="styles/s$number.css" media-type="text/css"/>"""
+        }
+        val files = (1..count).map { number ->
+            "OEBPS/styles/s$number.css" to "/* section $number */\n".encodeToByteArray()
+        }
+        return epub3("Volumes grandes", sections, toc, extraItems = extraItems, files = files)
+    }
+
+    /**
      * A compiled novel as the convention splits it: a cover outside the table of contents, two volumes
      * whose title pages lead into their chapters (the first shares a screen with chapter 1, the second
      * is a section of its own), chapters as anchors and one as a whole section, and a last item that
