@@ -2145,6 +2145,8 @@ export class Paginator extends HTMLElement {
     #bookSections = []
     #chunkCache = new Map() // spine index -> Promise<splitSection result>
     #splits = new Map() // spine index -> splitSection result, once resolved
+    #splitStates = new Map() // spine index -> { loaded, released, section }
+    #activeSpines = new Map() // spine index -> count of in-flight navigations/preloads
     // Pages follow each other down the scroll axis: vertical writing, unless
     // a spread lays its pages side by side (getVerticalSpreadSupport)
     #vertical = false
@@ -2672,8 +2674,8 @@ export class Paginator extends HTMLElement {
         this.#bookSections = book.sections
         this.#units = []
         this.#firstUnit = []
-        this.#chunkCache.clear()
-        this.#splits.clear()
+        this.#releaseAllSplits()
+        this.#activeSpines.clear()
         const splits = this.#splits
         this.sections = book.sections.flatMap((section, spine) => {
             this.#firstUnit[spine] = this.#units.length
@@ -2689,8 +2691,6 @@ export class Paginator extends HTMLElement {
                     ...section,
                     size: section.size / count,
                     loadContent: async () => (await this.#splitSection(spine))?.chunk(chunk),
-                    // chunks share the section's resources; keep them loaded
-                    unload: () => {},
                     // a chunk with nothing to show is skipped, once known
                     get linear() {
                         return splits.get(spine)?.isEmpty(chunk) ? 'no' : section.linear
@@ -2720,14 +2720,116 @@ export class Paginator extends HTMLElement {
     #splitSection(spine) {
         let split = this.#chunkCache.get(spine)
         if (!split) {
+            const section = this.#bookSections[spine]
             const { count } = this.#units[this.#firstUnit[spine]]
-            split = Promise.resolve(this.#bookSections[spine].loadContent())
-                .then(html => html ? splitSection(html, count) : null)
-                .catch(e => (console.warn(e), null))
-                .then(result => (this.#splits.set(spine, result), result))
+            const state = { loaded: false, released: false, section }
+            const unloadRef = () => {
+                if (state.loaded) {
+                    state.loaded = false
+                    section.unload?.()
+                }
+            }
+            const clearIfCurrent = () => {
+                if (this.#chunkCache.get(spine) === split) {
+                    this.#chunkCache.delete(spine)
+                    this.#splitStates.delete(spine)
+                }
+            }
+            split = Promise.resolve().then(async () => {
+                try {
+                    if (state.released) return null
+                    // Load before reading XHTML so this split entry always owns
+                    // one Loader ref; loadContent() only adds a ref on a cache
+                    // miss, which would leave #releaseSplit unable to balance it.
+                    if (section.load) {
+                        const src = await section.load()
+                        if (typeof src !== 'string' || !src) {
+                            clearIfCurrent()
+                            return null
+                        }
+                        state.loaded = true
+                        if (state.released) {
+                            unloadRef()
+                            return null
+                        }
+                    }
+                    const html = await section.loadContent()
+                    if (state.released) {
+                        unloadRef()
+                        return null
+                    }
+                    const result = html ? splitSection(html, count) : null
+                    if (state.released) {
+                        unloadRef()
+                        return null
+                    }
+                    if (!result) {
+                        unloadRef()
+                        clearIfCurrent()
+                        return null
+                    }
+                    this.#splits.set(spine, result)
+                    return result
+                } catch (e) {
+                    console.warn(e)
+                    unloadRef()
+                    clearIfCurrent()
+                    return null
+                }
+            })
             this.#chunkCache.set(spine, split)
+            this.#splitStates.set(spine, state)
         }
         return split
+    }
+    #isChunkedSpine(spine) {
+        return spine != null && this.#units[this.#firstUnit[spine]]?.count > 1
+    }
+    // Pin a chunked spine while a navigation or preload is in flight so
+    // destroying its old views mid-transition does not release the split
+    // before the incoming unit mounts.
+    #pinSpine(spine) {
+        if (!this.#isChunkedSpine(spine)) return false
+        this.#activeSpines.set(spine, (this.#activeSpines.get(spine) ?? 0) + 1)
+        return true
+    }
+    #unpinSpine(spine) {
+        const count = this.#activeSpines.get(spine)
+        if (!count) return
+        if (count <= 1) this.#activeSpines.delete(spine)
+        else this.#activeSpines.set(spine, count - 1)
+        this.#releaseSplitIfUnused(spine)
+    }
+    #hasMountedUnitForSpine(spine) {
+        for (const index of this.#views.keys())
+            if (this.#spineOf(index) === spine) return true
+        return false
+    }
+    #releaseSplitIfUnused(spine) {
+        if (!this.#isChunkedSpine(spine)) return
+        if (this.#activeSpines.get(spine)) return
+        if (this.#hasMountedUnitForSpine(spine)) return
+        this.#releaseSplit(spine)
+    }
+    #releaseSplit(spine) {
+        const state = this.#splitStates.get(spine)
+        this.#splitStates.delete(spine)
+        this.#chunkCache.delete(spine)
+        this.#splits.delete(spine)
+        if (!state) return
+        state.released = true
+        if (state.loaded) {
+            state.loaded = false
+            state.section?.unload?.()
+        }
+    }
+    #releaseAllSplits() {
+        const spines = new Set([
+            ...this.#splitStates.keys(),
+            ...this.#chunkCache.keys(),
+            ...this.#splits.keys(),
+        ])
+        for (const spine of spines) this.#releaseSplit(spine)
     }
     #spineOf(index) {
         return this.#units[index]?.spine ?? index
@@ -2798,6 +2900,7 @@ export class Paginator extends HTMLElement {
             existing.destroy()
             this.#container.removeChild(existing.element)
             this.#views.delete(index)
+            this.sections[index]?.unload?.()
         }
         let offsetBeforeExpand = null
         const view = new View({
@@ -2924,6 +3027,7 @@ export class Paginator extends HTMLElement {
         if (shift) this.containerPosition = position + shift
         this.#padLastPage()
         this.sections[index]?.unload?.()
+        this.#releaseSplitIfUnused(this.#spineOf(index))
     }
     #destroyAllViews() {
         for (const [index] of this.#views) this.#destroyView(index)
@@ -3538,10 +3642,9 @@ export class Paginator extends HTMLElement {
             const edgeIndex = dir < 0
                 ? sorted[0]?.[0] ?? this.#primaryIndex
                 : sorted[sorted.length - 1]?.[0] ?? this.#primaryIndex
-            return this.#adjacentUnit(dir, edgeIndex).then(index => this.#goTo({
-                index,
+            return this.#goToAdjacent(dir, edgeIndex, {
                 anchor: dir < 0 ? () => 1 : () => 0,
-            }))
+            })
         }
         // Out of range — skip animation, go straight to adjacent section
         if (dir) {
@@ -3586,8 +3689,7 @@ export class Paginator extends HTMLElement {
         this.#locked = true
         const navigate = async () => {
             if (this.#fillPromise) await this.#fillPromise
-            const index = await this.#adjacentUnit(dir)
-            if (index != null) await this.#goTo({ index, anchor: dir < 0 ? () => 1 : () => 0 })
+            await this.#goToAdjacent(dir, undefined, { anchor: dir < 0 ? () => 1 : () => 0 })
         }
         navigate().catch(error => console.warn(error)).finally(() => {
             this.#locked = false
@@ -5192,21 +5294,28 @@ export class Paginator extends HTMLElement {
     async #loadAdjacentSection(index) {
         if (this.#views.has(index) || !this.#canGoToIndex(index)) return
         const unit = this.#units[index]
-        if (unit?.count > 1) await this.#splitSection(unit.spine)
-        const section = this.sections[index]
-        if (!section || section.linear === 'no') return
-        let startBefore = 0
+        const spine = unit?.count > 1 ? unit.spine : null
+        if (spine != null) this.#pinSpine(spine)
+        let loaded = false
+        let section
         try {
+            if (spine != null) await this.#splitSection(spine)
+            section = this.sections[index]
+            if (!section || section.linear === 'no') return
+            let startBefore = 0
             const src = await section.load()
+            if (typeof src !== 'string' || !src) return
+            loaded = true
             const data = await section.loadContent?.()
             // A jump while the section loaded can leave it apart from the
             // views now loaded. Joined on anyway, it would hide the sections
             // between them (readest/readest#7883).
             const sorted = this.#sortedViews
             const firstIndex = sorted[0]?.[0]
-            if (firstIndex != null && index !== this.#adjacentIndex(-1, firstIndex)
-                && index !== this.#adjacentIndex(1, sorted.at(-1)[0])) {
+            if (this.#views.has(index) || (firstIndex != null && index !== this.#adjacentIndex(-1, firstIndex)
+                && index !== this.#adjacentIndex(1, sorted.at(-1)[0]))) {
                 section.unload?.()
+                loaded = false
                 return
             }
             // Detect a prepend: a section being inserted *above* every currently
@@ -5219,6 +5328,8 @@ export class Paginator extends HTMLElement {
             startBefore = isPrepend ? this.#renderedStart : 0
             const posBeforeInsert = isPrepend ? this.containerPosition : null
             const view = this.#createView(index)
+            // The mounted view now owns the Loader ref and releases it in #destroyView.
+            loaded = false
             const compensatePrepend = (posBefore = null) => {
                 if (!isPrepend) return
                 const before = posBefore ?? this.containerPosition
@@ -5325,8 +5436,11 @@ export class Paginator extends HTMLElement {
                 else if (index === this.#primaryIndex) this.#scrollToAnchor(this.#anchor, reason)
             }
         } catch (e) {
+            if (loaded) section?.unload?.()
             console.warn(e)
             console.warn(new Error(`Failed to load adjacent section ${index}`))
+        } finally {
+            if (spine != null) this.#unpinSpine(spine)
         }
     }
     // Fill adjacent sections until at least `minPages` pages exist
@@ -5462,144 +5576,157 @@ export class Paginator extends HTMLElement {
     async #goTo({ index, anchor, select, focus: wantsFocus }) {
         const focus = wantsFocus ? { from: document.activeElement } : null
         const count = ++this.#goToCount
-        if (this.#pagePreview) await this.#pagePreview
-        const section = this.sections[index]
-        if (!section) return
-        // A preload of the target can still hold a blank document, which
-        // neither the anchor nor the writing direction can be read from.
-        // A jump made meanwhile goes where it was asked to.
-        const preload = this.#views.get(index)
-        if (preload && !preload.rendered) {
-            await preload.loading
-            if (count !== this.#goToCount) return
-        }
-        this.#interruptedSnapTarget = null
-        this.#interruptScrollAnim('abort')
-        this.#scrollGen++
-        // Check if the target section has a different writing-mode.
-        // If direction changes, we must destroy all views and do a full
-        // rebuild via #display — mixed-direction views cannot coexist.
-        let directionChanged = false
-        if (this.#views.has(index)) {
-            const view = this.#views.get(index)
-            if (view?.document) {
-                const { vertical } = getDirection(view.document)
-                directionChanged = vertical !== this.#verticalText
+        const spine = this.#units[index]?.count > 1 ? this.#spineOf(index) : null
+        if (spine != null) this.#pinSpine(spine)
+        try {
+            if (this.#pagePreview) await this.#pagePreview
+            const section = this.sections[index]
+            if (!section) return
+            // A preload of the target can still hold a blank document, which
+            // neither the anchor nor the writing direction can be read from.
+            // A jump made meanwhile goes where it was asked to.
+            const preload = this.#views.get(index)
+            if (preload && !preload.rendered) {
+                await preload.loading
+                if (count !== this.#goToCount) return
             }
-        } else if (this.#directionCache.has(index)) {
-            directionChanged = this.#directionCache.get(index) !== this.#verticalText
-        }
-        // When direction is unknown (not cached), #beforeRender will
-        // detect and clean up stale views if a change actually occurs.
+            this.#interruptedSnapTarget = null
+            this.#interruptScrollAnim('abort')
+            this.#scrollGen++
+            // Check if the target section has a different writing-mode.
+            // If direction changes, we must destroy all views and do a full
+            // rebuild via #display — mixed-direction views cannot coexist.
+            let directionChanged = false
+            if (this.#views.has(index)) {
+                const view = this.#views.get(index)
+                if (view?.document) {
+                    const { vertical } = getDirection(view.document)
+                    directionChanged = vertical !== this.#verticalText
+                }
+            } else if (this.#directionCache.has(index)) {
+                directionChanged = this.#directionCache.get(index) !== this.#verticalText
+            }
+            // When direction is unknown (not cached), #beforeRender will
+            // detect and clean up stale views if a change actually occurs.
 
-        if (this.#views.has(index) && !directionChanged) {
-            // View already loaded — reuse it without
-            // clearing/reloading. Just change primary and scroll.
-            this.#stabilizing = true
-            // Continuous scrolled mode keeps the target view rendered, so we
-            // scroll straight to it without fading the container — fading
-            // produced a hard blank-screen flash on adjacent navigation
-            // (readest/readest#4112 follow-up). Paginated mode and discrete
-            // no-continuous-scroll still fade to hide the page reposition.
-            const blank = !this.scrolled || this.noContinuousScroll
-            if (blank) this.#container.style.opacity = '0'
-            const hasFocus = this.#primaryView?.document?.hasFocus()
-            this.#primaryIndex = index
-            this.#syncA11y()
-            this.#trimDistantViews()
-            // In noContinuousScroll mode, destroy all non-primary views
-            if (this.noContinuousScroll) {
-                for (const [i] of this.#views) {
-                    if (i !== index) this.#destroyView(i)
+            if (this.#views.has(index) && !directionChanged) {
+                // View already loaded — reuse it without
+                // clearing/reloading. Just change primary and scroll.
+                this.#stabilizing = true
+                // Continuous scrolled mode keeps the target view rendered, so we
+                // scroll straight to it without fading the container — fading
+                // produced a hard blank-screen flash on adjacent navigation
+                // (readest/readest#4112 follow-up). Paginated mode and discrete
+                // no-continuous-scroll still fade to hide the page reposition.
+                const blank = !this.scrolled || this.noContinuousScroll
+                if (blank) this.#container.style.opacity = '0'
+                const hasFocus = this.#primaryView?.document?.hasFocus()
+                this.#primaryIndex = index
+                this.#syncA11y()
+                this.#trimDistantViews()
+                // In noContinuousScroll mode, destroy all non-primary views
+                if (this.noContinuousScroll) {
+                    for (const [i] of this.#views) {
+                        if (i !== index) this.#destroyView(i)
+                    }
                 }
-            }
-            const primaryView = this.#primaryView
-            const resolvedAnchor = (typeof anchor === 'function'
-                ? anchor(primaryView.document) : anchor) ?? 0
-            // Pre-load the previous section so the user can move backward right
-            // away: a short paginated primary needs it to fill the leading
-            // columns; scrolled mode needs it so scrolling up reveals the
-            // previous section instead of dead-ending at the top (the debounced
-            // backward-preload can't cover this — it bails while navigation is
-            // stabilizing). Paginated must load it before revealing; scrolled
-            // mode loads it after the scroll so the transition stays instant,
-            // with #loadAdjacentSection compensation keeping the viewport
-            // anchored as the section is inserted above.
-            const needsPrev = primaryView && primaryView.contentPages > 0
-                && primaryView.contentPages < this.columnCount
-            const loadPrev = async () => {
-                if (this.noPreload || this.noContinuousScroll) return
-                if (!(needsPrev || this.scrolled)) return
-                const firstIndex = this.#sortedViews[0]?.[0]
-                if (firstIndex == null) return
-                const prevIdx = this.#adjacentIndex(-1, firstIndex)
-                if (prevIdx != null && this.#isSameDirection(prevIdx))
-                    await this.#loadAdjacentSection(prevIdx)
-            }
-            if (!this.scrolled) await loadPrev()
-            if (count !== this.#goToCount) return
-            await this.#scrollToAnchor(resolvedAnchor, select ? 'selection' : 'navigation', false, focus)
-            if (this.scrolled) await loadPrev()
-            if (blank) this.#container.style.opacity = '1'
-            if (hasFocus && this.#bookMayTakeFocus()) this.focusView()
-            // Load remaining adjacent sections progressively;
-            // keep #stabilizing true until fill completes
-            this.#fillPromise = this.#fillVisibleArea()
-            this.#fillPromise.then(() => { this.#stabilizing = false })
-        } else {
-            // When direction changes, clear ALL views — no reuse possible
-            // across writing-mode boundaries. When direction is unknown
-            // (not yet cached), keep nearby views; #beforeRender will
-            // clean up if the loaded section turns out to differ.
-            if (directionChanged) {
-                this.#destroyAllViews()
+                const primaryView = this.#primaryView
+                const resolvedAnchor = (typeof anchor === 'function'
+                    ? anchor(primaryView.document) : anchor) ?? 0
+                // Pre-load the previous section so the user can move backward right
+                // away: a short paginated primary needs it to fill the leading
+                // columns; scrolled mode needs it so scrolling up reveals the
+                // previous section instead of dead-ending at the top (the debounced
+                // backward-preload can't cover this — it bails while navigation is
+                // stabilizing). Paginated must load it before revealing; scrolled
+                // mode loads it after the scroll so the transition stays instant,
+                // with #loadAdjacentSection compensation keeping the viewport
+                // anchored as the section is inserted above.
+                const needsPrev = primaryView && primaryView.contentPages > 0
+                    && primaryView.contentPages < this.columnCount
+                const loadPrev = async () => {
+                    if (this.noPreload || this.noContinuousScroll) return
+                    if (!(needsPrev || this.scrolled)) return
+                    const firstIndex = this.#sortedViews[0]?.[0]
+                    if (firstIndex == null) return
+                    const prevIdx = this.#adjacentIndex(-1, firstIndex)
+                    if (prevIdx != null && this.#isSameDirection(prevIdx))
+                        await this.#loadAdjacentSection(prevIdx)
+                }
+                if (!this.scrolled) await loadPrev()
+                if (count !== this.#goToCount) return
+                await this.#scrollToAnchor(resolvedAnchor, select ? 'selection' : 'navigation', false, focus)
+                if (this.scrolled) await loadPrev()
+                if (blank) this.#container.style.opacity = '1'
+                if (hasFocus && this.#bookMayTakeFocus()) this.focusView()
+                // Load remaining adjacent sections progressively;
+                // keep #stabilizing true until fill completes
+                this.#fillPromise = this.#fillVisibleArea()
+                this.#fillPromise.then(() => { this.#stabilizing = false })
             } else {
-                // Keep the loaded views up to two sections away that join up
-                // with the target. One past a section that isn't loaded would
-                // sit straight against the target in the strip, and scrolling
-                // across that edge would skip the section (readest#7883).
-                const keep = new Set([index])
-                if (!this.noContinuousScroll) for (const dir of [-1, 1]) {
-                    let i = this.#adjacentIndex(dir, index)
-                    while (i != null && Math.abs(i - index) <= 2 && this.#views.has(i)) {
-                        keep.add(i)
-                        i = this.#adjacentIndex(dir, i)
+                // When direction changes, clear ALL views — no reuse possible
+                // across writing-mode boundaries. When direction is unknown
+                // (not yet cached), keep nearby views; #beforeRender will
+                // clean up if the loaded section turns out to differ.
+                if (directionChanged) {
+                    this.#destroyAllViews()
+                } else {
+                    // Keep the loaded views up to two sections away that join up
+                    // with the target. One past a section that isn't loaded would
+                    // sit straight against the target in the strip, and scrolling
+                    // across that edge would skip the section (readest#7883).
+                    const keep = new Set([index])
+                    if (!this.noContinuousScroll) for (const dir of [-1, 1]) {
+                        let i = this.#adjacentIndex(dir, index)
+                        while (i != null && Math.abs(i - index) <= 2 && this.#views.has(i)) {
+                            keep.add(i)
+                            i = this.#adjacentIndex(dir, i)
+                        }
                     }
+                    this.#clearViewsExcept(keep)
                 }
-                this.#clearViewsExcept(keep)
+                // The previous section was released when its view was destroyed.
+                const onLoad = async detail => {
+                    this.#applyStyles(detail.doc)
+                    await yieldToFrame()
+                    if (this.#views.get(index)?.document !== detail.doc) return
+                    this.dispatchEvent(new CustomEvent('load',
+                        { detail: { ...detail, index: this.#spineOf(detail.index) } }))
+                }
+                await this.#display(Promise.resolve().then(() => section.load())
+                    .then(async src => {
+                        if (typeof src !== 'string' || !src)
+                            throw new Error(`Failed to load section ${index}`)
+                        let data
+                        try {
+                            data = await section.loadContent?.()
+                        } catch (e) {
+                            section.unload?.()
+                            throw e
+                        }
+                        return { index, src, data, anchor, onLoad, select, focus }
+                    }).catch(e => {
+                        console.warn(e)
+                        console.warn(new Error(`Failed to load section ${index}`))
+                        return { index, error: e }
+                    }), count)
             }
-            // The previous section was released when its view was destroyed.
-            const onLoad = async detail => {
-                this.#applyStyles(detail.doc)
-                await yieldToFrame()
-                if (this.#views.get(index)?.document !== detail.doc) return
-                this.dispatchEvent(new CustomEvent('load',
-                    { detail: { ...detail, index: this.#spineOf(detail.index) } }))
-            }
-            await this.#display(Promise.resolve().then(() => section.load())
-                .then(async src => {
-                    if (typeof src !== 'string' || !src)
-                        throw new Error(`Failed to load section ${index}`)
-                    let data
-                    try {
-                        data = await section.loadContent?.()
-                    } catch (e) {
-                        section.unload?.()
-                        throw e
-                    }
-                    return { index, src, data, anchor, onLoad, select, focus }
-                }).catch(e => {
-                    console.warn(e)
-                    console.warn(new Error(`Failed to load section ${index}`))
-                    return { index, error: e }
-                }), count)
+        } finally {
+            if (spine != null) this.#unpinSpine(spine)
         }
     }
     async goTo(target) {
         if (this.#pagePreview) await this.#pagePreview
         if (this.#locked) return
-        const resolved = await this.#toUnitTarget(await target)
-        if (this.#canGoToIndex(resolved.index)) return this.#goTo(resolved)
+        const raw = await target
+        const spine = raw && this.#isChunkedSpine(raw.index) ? raw.index : null
+        if (spine != null) this.#pinSpine(spine)
+        try {
+            const resolved = await this.#toUnitTarget(raw)
+            if (this.#canGoToIndex(resolved.index)) return await this.#goTo(resolved)
+        } finally {
+            if (spine != null) this.#unpinSpine(spine)
+        }
     }
     async #goToUnit(index) {
         if (this.#locked) return
@@ -5673,6 +5800,21 @@ export class Paginator extends HTMLElement {
         }
         return index
     }
+    // Keep the candidate chunked spine pinned across #adjacentUnit and #goTo so
+    // an empty-only or cancelled section releases its split once navigation ends.
+    async #goToAdjacent(dir, fromIndex, extra = {}) {
+        const candidate = this.#adjacentIndex(dir, fromIndex)
+        const unit = this.#units[candidate]
+        const spine = unit?.count > 1 ? unit.spine : null
+        if (spine != null) this.#pinSpine(spine)
+        try {
+            const index = await this.#adjacentUnit(dir, fromIndex)
+            if (index != null && this.#canGoToIndex(index))
+                return await this.#goTo({ index, ...extra })
+        } finally {
+            if (spine != null) this.#unpinSpine(spine)
+        }
+    }
     async #turnPage(dir, distance) {
         const nativeCommit = this.hasAttribute('data-native-paper-commit')
         if (this.#pagePreview) await this.#pagePreview
@@ -5689,8 +5831,7 @@ export class Paginator extends HTMLElement {
             const edgeIndex = prev
                 ? sorted[0]?.[0] ?? this.#primaryIndex
                 : sorted[sorted.length - 1]?.[0] ?? this.#primaryIndex
-            await this.#goTo({
-                index: await this.#adjacentUnit(dir, edgeIndex),
+            await this.#goToAdjacent(dir, edgeIndex, {
                 anchor: prev ? () => 1 : () => 0,
             })
         }
@@ -5772,10 +5913,12 @@ export class Paginator extends HTMLElement {
         this.#locked = false
     }
     async prevSection() {
-        return this.#goToUnit(await this.#adjacentUnit(-1))
+        if (this.#locked) return
+        return this.#goToAdjacent(-1)
     }
     async nextSection() {
-        return this.#goToUnit(await this.#adjacentUnit(1))
+        if (this.#locked) return
+        return this.#goToAdjacent(1)
     }
     firstSection() {
         return this.#goToUnit(this.sections.findIndex(section => section.linear !== 'no'))
@@ -5887,6 +6030,8 @@ export class Paginator extends HTMLElement {
         // A jump waiting for a preload goes nowhere once the views are gone
         this.#goToCount++
         this.#destroyAllViews()
+        this.#releaseAllSplits()
+        this.#activeSpines.clear()
         this.#mediaQuery.removeEventListener('change', this.#mediaQueryListener)
         this.#transformTarget?.removeEventListener('data', this.#transformCSS)
         this.#transformTarget = null
