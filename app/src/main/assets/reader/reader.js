@@ -119,6 +119,13 @@ const open = async token => {
         const message = relocatedMessage(location, detail.reason, markerOf(location?.range))
         post(async () => inChapter ? { ...message, ...await inChapter(location) } : message)
     })
+    let openingFailed = false
+    // A requested section that cannot be read must reach the app instead of stalling silently;
+    // preloaded adjacent sections fail quietly inside the paginator and do not dispatch this event.
+    view.renderer.addEventListener('load-error', () => {
+        openingFailed = true
+        post(() => ({ type: 'failed', code: 'section-failed' }))
+    })
     // Before the restore: changing the flow of an open book lands on another place.
     view.renderer.setAttribute('flow', index.flow)
     const start = startOf(index)
@@ -130,6 +137,7 @@ const open = async token => {
         await view.renderer.goTo(start)
         view.history.pushState(start.index)
     } else await view.init({ lastLocation: start })
+    if (openingFailed) return
     post(() => ({ type: 'restored' }))
     // Once per opening, for the panel's warning; nothing is sent when it cannot tell.
     const hyphenates = hyphenatesIn(document, probeLanguage(view.language?.canonical))

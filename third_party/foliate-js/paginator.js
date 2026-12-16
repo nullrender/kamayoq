@@ -5060,9 +5060,23 @@ export class Paginator extends HTMLElement {
     async #display(promise, count) {
         this.#stabilizing = true
         this.#container.style.opacity = '0'
-        const { index, src, data, anchor, onLoad, select, focus } = await promise
+        const { index, src, data, anchor, onLoad, select, focus, error } = await promise
         if (count !== this.#goToCount) {
             if (src) this.sections[index]?.unload?.()
+            return
+        }
+        if (error || !src) {
+            // Keep a valid primary index and restore visibility so a failed section
+            // neither leaves the reader blank nor blocks navigating to another chapter.
+            if (!this.#views.has(this.#primaryIndex))
+                this.#primaryIndex = this.#sortedViews[0]?.[0] ?? -1
+            this.#syncA11y()
+            this.#container.style.opacity = '1'
+            this.#stabilizing = false
+            this.dispatchEvent(new Event('stabilized'))
+            this.dispatchEvent(new CustomEvent('load-error', {
+                detail: { index: this.#spineOf(index), error },
+            }))
             return
         }
         this.#primaryIndex = index
@@ -5516,14 +5530,22 @@ export class Paginator extends HTMLElement {
                 this.dispatchEvent(new CustomEvent('load',
                     { detail: { ...detail, index: this.#spineOf(detail.index) } }))
             }
-            await this.#display(Promise.resolve(section.load())
+            await this.#display(Promise.resolve().then(() => section.load())
                 .then(async src => {
-                    const data = await section.loadContent?.()
+                    if (typeof src !== 'string' || !src)
+                        throw new Error(`Failed to load section ${index}`)
+                    let data
+                    try {
+                        data = await section.loadContent?.()
+                    } catch (e) {
+                        section.unload?.()
+                        throw e
+                    }
                     return { index, src, data, anchor, onLoad, select, focus }
                 }).catch(e => {
                     console.warn(e)
                     console.warn(new Error(`Failed to load section ${index}`))
-                    return {}
+                    return { index, error: e }
                 }), count)
         }
     }
