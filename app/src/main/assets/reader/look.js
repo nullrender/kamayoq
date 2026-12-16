@@ -271,6 +271,7 @@ export const readableColor = (color, background, fallback) => {
 
 const CHUNK_ATTRIBUTE = 'data-foliate-chunk'
 const BOX_ATTRIBUTE = 'data-kamayoq-box'
+const BOX_BASE_ATTRIBUTE = 'data-kamayoq-box-base'
 const CONTRAST_STYLE_ATTRIBUTE = 'data-kamayoq-contrast'
 // Inherited keywords follow their ancestor's color, which this pass already keeps readable.
 const INHERITED_COLOR = /^(?:inherit|currentcolor|unset|revert|revert-layer)$/i
@@ -515,7 +516,7 @@ const indexDocument = doc => {
                                     ? resolveOwnBackground(rule.style, resolve)
                                     : null
                                 rules.push({
-                                    style: rule.style, value: raw, priority, resolved, isRootOnly: rootOnly,
+                                    style: rule.style, value: raw, priority, resolved,
                                     ownBg, overridden: false, applied: null,
                                 })
                                 if (!rootOnly) boxRules.push({
@@ -646,6 +647,7 @@ const indexDocument = doc => {
         }
 
         const boxGroups = []
+        const boxLevels = []
         if (boxCandidates.size && doc.defaultView) {
             const win = doc.defaultView
             // Read all candidate backgrounds before marking elements so reads and writes never interleave.
@@ -696,6 +698,12 @@ const indexDocument = doc => {
                         })
                     }
                     elToGroup.set(entry.el, id)
+                    let level = boxLevels[entry.depth]
+                    if (!level) {
+                        level = []
+                        boxLevels[entry.depth] = level
+                    }
+                    level.push({ el: entry.el, groupId: id, hasBase: false })
                 }
                 for (const [el, id] of elToGroup) el.setAttribute(BOX_ATTRIBUTE, String(id))
             }
@@ -724,6 +732,7 @@ const indexDocument = doc => {
             rules,
             boxRules: boxGroups.length ? boxRules : [],
             boxGroups,
+            boxLevels,
             inlines,
             dynamicElements,
             uaLinkColors,
@@ -795,67 +804,49 @@ const applyContrastState = (doc, state, background, text) => {
             : decideUnder(resolved)
     )
 
-    const rootActiveColors = text ? [text] : []
     for (const entry of state.rules) {
         const next = decideEntry(entry.resolved, entry.ownBg, themeBgParsed, decideTheme)
         applyEntryWith(entry, next)
-        if (entry.isRootOnly && next) rootActiveColors.push(next)
-    }
-    for (const entry of state.inlines) {
-        if (entry.el === doc.body || entry.el === doc.documentElement) {
-            const next = decideTheme(entry.resolved)
-            if (next) rootActiveColors.push(next)
-        }
     }
 
     const groupStyles = []
-    const linkCss = []
+    let themeLinkCss = null
     const boxCss = []
     if (themeBgParsed && text) {
         const needsThemeLink = state.uaLinkColors.some(color => decideTheme(color) !== color)
         const themeLinkColor = needsThemeLink ? text : state.uaLinkColors[0]
-        if (needsThemeLink) linkCss.push(`:where(a:any-link) { color: ${text}; }`)
+        if (needsThemeLink) themeLinkCss = `:where(a:any-link) { color: ${text}; }`
 
         if (state.boxGroups.length) {
             const themeRuleColors = state.boxRules.map(rule => (
                 rule.resolved ? decideEntry(rule.resolved, rule.ownBg, themeBgParsed, decideTheme) : null
             ))
             const layerRuleColors = []
-            const layerInheritedColors = []
             const layerLinkColors = []
 
             for (const group of state.boxGroups) {
                 const bgParsed = resolveGroupBg(group, themeBgParsed)
                 const fallback = fallbackFor(bgParsed, text, background)
                 const decideGroup = makeDecider(bgParsed, fallback)
-                groupStyles.push({ group, bgParsed, fallback, decideGroup })
+                const boxSelector = `[${BOX_ATTRIBUTE}="${group.id}"]`
 
                 const parentRuleColors = group.parentGroup === null
                     ? themeRuleColors
                     : layerRuleColors[group.parentGroup]
-                const parentInherited = group.parentGroup === null
-                    ? rootActiveColors
-                    : layerInheritedColors[group.parentGroup]
                 const parentLinkColor = group.parentGroup === null
                     ? themeLinkColor
                     : layerLinkColors[group.parentGroup]
 
-                const boxSelector = `[${BOX_ATTRIBUTE}="${group.id}"]`
-                const needsBase = parentInherited.some(color => decideGroup(color) !== color)
-                if (needsBase) {
-                    linkCss.push(`:where(${boxSelector}) { color: ${fallback}; }`)
-                    layerInheritedColors.push([fallback])
-                } else {
-                    layerInheritedColors.push(parentInherited)
-                }
-
                 const nextLinkColor = state.uaLinkColors.some(color => decideGroup(color) !== color)
                     ? fallback
                     : state.uaLinkColors[0]
-                if (nextLinkColor !== parentLinkColor) {
-                    linkCss.push(`:where(${boxSelector} a:any-link, a${boxSelector}:any-link) { color: ${nextLinkColor}; }`)
-                }
+                const groupLinkCss = nextLinkColor !== parentLinkColor
+                    ? `:where(${boxSelector} a:any-link, a${boxSelector}:any-link) { color: ${nextLinkColor}; }`
+                    : null
                 layerLinkColors.push(nextLinkColor)
+                groupStyles.push({
+                    group, boxSelector, bgParsed, fallback, decideGroup, baseCss: null, linkCss: groupLinkCss,
+                })
 
                 const nextRuleColors = state.boxRules.map(rule => (
                     rule.resolved ? decideEntry(rule.resolved, rule.ownBg, bgParsed, decideGroup) : null
@@ -888,13 +879,23 @@ const applyContrastState = (doc, state, background, text) => {
     }
 
     // Zero-specificity rules sit before the book's stylesheets so any book rule still wins: they
-    // only replace unstyled UA link colors and inherited body or outer-box text colors.
-    if (linkCss.length) {
-        state.linkStyle = ensureStyle(doc, state.linkStyle, true)
-        if (state.linkStyle) state.linkStyle.textContent = linkCss.join('\n')
-    } else if (state.linkStyle) {
-        state.linkStyle.textContent = ''
+    // only replace unstyled UA link colors and failing inherited colors entering painted boxes.
+    // Emit each box group's base rule before its link rule so a painted link keeps its link color.
+    const renderLinkStyle = () => {
+        const parts = []
+        if (themeLinkCss) parts.push(themeLinkCss)
+        for (const gs of groupStyles) {
+            if (gs.baseCss) parts.push(gs.baseCss)
+            if (gs.linkCss) parts.push(gs.linkCss)
+        }
+        if (parts.length) {
+            state.linkStyle = ensureStyle(doc, state.linkStyle, true)
+            if (state.linkStyle) state.linkStyle.textContent = parts.join('\n')
+        } else if (state.linkStyle) {
+            state.linkStyle.textContent = ''
+        }
     }
+    renderLinkStyle()
 
     // Box-scoped rule rewrites sit after the book's stylesheets so rules rewritten for the theme
     // background can keep or adjust their color against each painted box.
@@ -903,6 +904,47 @@ const applyContrastState = (doc, state, background, text) => {
         if (state.boxStyle) state.boxStyle.textContent = boxCss.join('\n')
     } else if (state.boxStyle) {
         state.boxStyle.textContent = ''
+    }
+
+    if (state.boxLevels.length) {
+        if (!themeBgParsed || !text) {
+            for (const level of state.boxLevels) {
+                for (const entry of level) {
+                    if (!entry.hasBase) continue
+                    entry.el.removeAttribute(BOX_BASE_ATTRIBUTE)
+                    entry.hasBase = false
+                }
+            }
+        } else if (doc.defaultView) {
+            const win = doc.defaultView
+            // Read each nesting depth in one batch before writing so outer boxes update their
+            // inherited color before nested boxes read it, without interleaving reads and writes.
+            for (const level of state.boxLevels) {
+                const measured = level.map(entry => [
+                    entry,
+                    entry.el.parentElement ? win.getComputedStyle(entry.el.parentElement).color : null,
+                ])
+                let addedBase = false
+                for (const [entry, inherited] of measured) {
+                    const gs = groupStyles[entry.groupId]
+                    const needsBase = inherited !== null && gs.decideGroup(inherited) !== inherited
+                    if (needsBase) {
+                        if (!entry.hasBase) {
+                            entry.el.setAttribute(BOX_BASE_ATTRIBUTE, '')
+                            entry.hasBase = true
+                        }
+                        if (!gs.baseCss) {
+                            gs.baseCss = `:where(${gs.boxSelector}[${BOX_BASE_ATTRIBUTE}]) { color: ${gs.fallback}; }`
+                            addedBase = true
+                        }
+                    } else if (entry.hasBase) {
+                        entry.el.removeAttribute(BOX_BASE_ATTRIBUTE)
+                        entry.hasBase = false
+                    }
+                }
+                if (addedBase) renderLinkStyle()
+            }
+        }
     }
 
     if (!state.dynamicElements.length) return
