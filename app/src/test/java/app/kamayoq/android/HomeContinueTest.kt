@@ -3,6 +3,7 @@ package app.kamayoq.android
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -12,8 +13,11 @@ import androidx.test.core.app.ApplicationProvider
 import app.kamayoq.core.library.FileStamp
 import app.kamayoq.core.library.FolderConvention
 import app.kamayoq.core.progress.ChapterProgress
+import app.kamayoq.core.progress.ReadMark
+import app.kamayoq.core.progress.ReadMarkSource
 import app.kamayoq.core.progress.ReadingState
 import app.kamayoq.core.progress.StripPosition
+import app.kamayoq.data.StoredReadingState
 import java.time.Duration
 import java.time.Instant
 import kotlinx.coroutines.CompletableDeferred
@@ -65,6 +69,28 @@ class HomeContinueTest {
     private fun count(text: String) = compose.onAllNodes(hasText(text)).fetchSemanticsNodes().size
 
     private fun pressBack() = compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+
+    private fun workId(title: String) = app.store.works().single { it.title == title }.id
+
+    private fun stateOf(title: String) = app.store.readingState(workId(title))
+
+    private fun autoNotice(state: ReadingState) =
+        app.getString(R.string.state_auto_notice, app.getString(stateName(state)))
+
+    /** Saves the work's only chapter read to its end, as the reader does at the end block. */
+    private fun readToEnd(title: String) {
+        val now = Instant.now()
+        val chapter = app.store.chapters(workId(title)).single().id
+        app.store.saveProgress(chapter, ChapterProgress(ReadMark(now, ReadMarkSource.READ_TO_END), StripPosition(20, 20, now, "test-device"), 1))
+    }
+
+    /** Opens Cap. 1 from Home's Continue card, reads it to its end there, and returns to Home. */
+    private fun readFromHome(title: String) {
+        compose.onNode(hasText(continueCap1) and hasClickAction()).performClick()
+        compose.waitForIdle()
+        readToEnd(title)
+        pressBack()
+    }
 
     private val heading get() = app.getString(R.string.home_continue_title)
     private val continueCap1 get() = app.getString(R.string.home_continue, "Cap. 1")
@@ -196,5 +222,58 @@ class HomeContinueTest {
         // Home read and empty, not still being read.
         waitFor(app.getString(R.string.home_empty_title))
         assertEquals(0, count(heading))
+    }
+
+    @Test
+    fun `dado uma obra sem estado aberta pelo Continuar lendo do Início, quando um capítulo chega ao fim no leitor e ele fecha, então o Início avisa que mudou sozinho para Lendo, com Desfazer`() {
+        folderRead()
+        readAgo("Sakamoto Days", Duration.ofMinutes(130), state = null)
+        showHome()
+        waitFor(continueCap1)
+
+        readFromHome("Sakamoto Days")
+
+        waitFor(autoNotice(ReadingState.READING))
+        compose.onNode(hasText(app.getString(R.string.undo)) and hasClickAction()).assertIsDisplayed()
+        assertEquals(ReadingState.READING, stateOf("Sakamoto Days").state)
+    }
+
+    @Test
+    fun `dado o aviso de que mudou sozinho no Início, quando toco em Desfazer, então a obra volta a ficar sem estado`() {
+        folderRead()
+        readAgo("Sakamoto Days", Duration.ofMinutes(130), state = null)
+        showHome()
+        waitFor(continueCap1)
+        readFromHome("Sakamoto Days")
+        waitFor(autoNotice(ReadingState.READING))
+
+        compose.onNode(hasText(app.getString(R.string.undo)) and hasClickAction()).performClick()
+
+        compose.waitUntil(10_000) { stateOf("Sakamoto Days") == StoredReadingState.NONE }
+        assertEquals(StoredReadingState.NONE, stateOf("Sakamoto Days"))
+    }
+
+    @Test
+    fun `dado o leitor aberto e fechado pelo Início sem mudar nada, então o Início não avisa`() {
+        val twoChapters = FolderInMemory(app, listOf("Sakamoto Days")).apply {
+            moreChapters = mapOf("Sakamoto Days" to listOf("Cap. 2.cbz"))
+        }
+        val paths = listOf("Comics/Sakamoto Days/Cap. 1.cbz", "Comics/Sakamoto Days/Cap. 2.cbz")
+        val before = Instant.now().minus(Duration.ofMinutes(130))
+        app.store.importLocal(twoChapters.tree.toString(), FolderConvention.read(paths), paths.associateWith { FileStamp(10, 1) }, at = Instant.now().minus(Duration.ofDays(30)))
+        val first = app.store.chapters(workId("Sakamoto Days")).first().id
+        // An automatic change from earlier must not be announced again after an unchanged opening.
+        app.store.saveProgress(first, ChapterProgress(ReadMark(before, ReadMarkSource.READ_TO_END), StripPosition(20, 20, before, "test-device"), 1))
+        compose.setContent { LibraryApp(app.store, twoChapters, app.opening, app.backups, app.kavita, app.kavitaSync, "test-device", app.restores) }
+        val continueCap2 = app.getString(R.string.home_continue, "Cap. 2")
+        waitFor(continueCap2)
+
+        compose.onNode(hasText(continueCap2) and hasClickAction()).performClick()
+        compose.waitForIdle()
+        pressBack()
+
+        waitFor(heading)
+        compose.waitForIdle()
+        assertEquals(0, count(autoNotice(ReadingState.READING)))
     }
 }
