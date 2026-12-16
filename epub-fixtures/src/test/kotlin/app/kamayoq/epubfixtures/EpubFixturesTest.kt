@@ -1,14 +1,18 @@
 package app.kamayoq.epubfixtures
 
 import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.IOException
 import java.io.StringReader
 import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import org.xml.sax.InputSource
@@ -210,5 +214,28 @@ class EpubFixturesTest {
         assertEquals(2, Regex("<itemref ").findAll(opf).count())
         assertEquals(7, Regex("<p>").findAll(entries.text("OEBPS/s1.xhtml")).count())
         assertEquals(1, Regex("<p>").findAll(entries.text("OEBPS/s2.xhtml")).count())
+    }
+
+    @Test
+    fun `dado o livro com capítulo ilegível, então o arquivo abre, o primeiro e o terceiro leem e o segundo falha ao ler`() {
+        val bytes = EpubFixtures.unreadableSection()
+        assertContentEquals(bytes, EpubFixtures.unreadableSection())
+        val file = File.createTempFile("unreadable-section", ".epub")
+        try {
+            file.writeBytes(bytes)
+            ZipFile(file).use { zip ->
+                fun text(name: String) = zip.getInputStream(zip.getEntry(name)).use { it.readBytes().decodeToString() }
+
+                assertEquals(3, Regex("<itemref ").findAll(text("OEBPS/content.opf")).count())
+                assertContains(text("OEBPS/nav.xhtml"), """href="s2.xhtml"""")
+                assertContains(text("OEBPS/s1.xhtml"), "Seção 1")
+                assertContains(text("OEBPS/s3.xhtml"), "Seção 3")
+                assertFailsWith<IOException> {
+                    zip.getInputStream(zip.getEntry("OEBPS/s2.xhtml")).use { it.readBytes() }
+                }
+            }
+        } finally {
+            file.delete()
+        }
     }
 }

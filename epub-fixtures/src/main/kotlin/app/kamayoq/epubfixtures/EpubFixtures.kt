@@ -1,6 +1,8 @@
 package app.kamayoq.epubfixtures
 
 import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -217,6 +219,19 @@ object EpubFixtures {
             listOf(TocItem(section.title, section.file)),
             metadata = """<meta property="rendition:layout">pre-paginated</meta>""",
         )
+    }
+
+    /**
+     * EPUB 3 with three sections in the spine and table of contents whose middle entry
+     * (`OEBPS/s2.xhtml`) has a corrupted local ZIP header: the archive still opens and reads the
+     * first and third sections, while reading the second fails with an I/O error.
+     */
+    fun unreadableSection(): ByteArray {
+        val sections = (1..3).map { number ->
+            Section("s$number.xhtml", "Seção $number", paragraphs(number, 4))
+        }
+        val epub = epub3("Capítulo ilegível", sections, sections.map { TocItem(it.title, it.file) })
+        return corruptLocalHeader(epub, "OEBPS/s2.xhtml")
     }
 
     /** One section with a link out and a `javascript:` link, each large enough to touch on screen. */
@@ -508,6 +523,48 @@ object EpubFixtures {
         putNextEntry(ZipEntry(name).apply { time = ENTRY_TIME })
         write(content)
         closeEntry()
+    }
+
+    private const val LOCAL_HEADER_SIGNATURE = 0x04034b50
+    private const val CENTRAL_HEADER_SIGNATURE = 0x02014b50
+    private const val END_OF_CENTRAL_DIR_SIGNATURE = 0x06054b50
+
+    // Leaves the central directory intact so ZipFile and EpubArchive open the book, while reading
+    // the chosen entry fails immediately on its local file header signature.
+    private fun corruptLocalHeader(archive: ByteArray, entryName: String): ByteArray {
+        val bytes = archive.copyOf()
+        val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val minEocd = maxOf(0, bytes.size - 22 - 65_535)
+        var eocd = -1
+        for (offset in bytes.size - 22 downTo minEocd) {
+            if (buffer.getInt(offset) == END_OF_CENTRAL_DIR_SIGNATURE) {
+                val commentLength = buffer.getShort(offset + 20).toInt() and 0xffff
+                if (offset + 22 + commentLength == bytes.size) {
+                    eocd = offset
+                    break
+                }
+            }
+        }
+        check(eocd >= 0) { "ZIP has no end of central directory" }
+        val entryCount = buffer.getShort(eocd + 10).toInt() and 0xffff
+        var pos = buffer.getInt(eocd + 16)
+        repeat(entryCount) {
+            check(buffer.getInt(pos) == CENTRAL_HEADER_SIGNATURE) { "Invalid central directory header at $pos" }
+            val nameLength = buffer.getShort(pos + 28).toInt() and 0xffff
+            val extraLength = buffer.getShort(pos + 30).toInt() and 0xffff
+            val commentLength = buffer.getShort(pos + 32).toInt() and 0xffff
+            val name = String(bytes, pos + 46, nameLength, Charsets.UTF_8)
+            if (name == entryName) {
+                val localOffset = buffer.getInt(pos + 42)
+                check(buffer.getInt(localOffset) == LOCAL_HEADER_SIGNATURE) {
+                    "Invalid local header for $entryName at $localOffset"
+                }
+                buffer.putInt(localOffset, 0)
+                return bytes
+            }
+            pos += 46 + nameLength + extraLength + commentLength
+        }
+        error("Entry $entryName not found in central directory")
     }
 
     // The EPUB format wants the first entry uncompressed, so readers can sniff it at a fixed offset.
