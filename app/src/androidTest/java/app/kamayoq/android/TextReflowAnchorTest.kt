@@ -56,6 +56,7 @@ class TextReflowAnchorTest {
         file: File,
         position: String? = null,
         initialSettings: TextSettings = TextSettings.DEFAULT,
+        withBottomSlack: Boolean = false,
     ) {
         messages.clear()
         console.clear()
@@ -63,10 +64,16 @@ class TextReflowAnchorTest {
         scenario = ActivityScenario.launch(ComponentActivity::class.java).apply {
             onActivity { activity ->
                 webView = WebView(activity)
-                val width = (S24_WIDTH_DP * activity.resources.displayMetrics.density).toInt()
+                val density = activity.resources.displayMetrics.density
+                val width = (S24_WIDTH_DP * density).toInt()
+                val height = if (withBottomSlack) {
+                    (s24SlackHeightDp(activity) * density).toInt()
+                } else {
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                }
                 activity.setContentView(
                     FrameLayout(activity).apply {
-                        addView(webView, FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.MATCH_PARENT))
+                        addView(webView, FrameLayout.LayoutParams(width, height))
                     },
                 )
                 webView.webChromeClient = object : WebChromeClient() {
@@ -153,10 +160,22 @@ class TextReflowAnchorTest {
         awaitFontsAndSettle()
     }
 
-    private fun book(): File {
+    // Picks a WebView height that preserves 17 px of bottom slack at 18 px / 1.5
+    // (27 px line-height, 48 px vertical margins): 767 dp when the emulator fits
+    // it, or the tallest 48 + 27*k + 17 dp that still keeps 4 lines + slack
+    // inside 25 % of the usable column height.
+    private fun s24SlackHeightDp(activity: ComponentActivity): Int {
+        val metrics = activity.resources.displayMetrics
+        val screenHeightDp = (metrics.heightPixels / metrics.density).toInt()
+        val usableBudget = minOf(S24_HEIGHT_DP, screenHeightDp - 96) - PAGE_VERTICAL_MARGINS_DP - S24_BOTTOM_SLACK_DP
+        val lines = maxOf(MIN_SLACK_LINES, usableBudget / DEFAULT_LINE_HEIGHT_DP)
+        return PAGE_VERTICAL_MARGINS_DP + lines * DEFAULT_LINE_HEIGHT_DP + S24_BOTTOM_SLACK_DP
+    }
+
+    private fun book(firstChapter: Int = 40): File {
         val font = instrumentation.context.assets.open("fonts/SourceSerif4-Regular.otf").use { it.readBytes() }
-        return File(instrumentation.targetContext.cacheDir, "reflow-anchor.epub")
-            .apply { writeBytes(EpubFixtures.ownFont(font, openType = true, firstChapter = 40)) }
+        return File(instrumentation.targetContext.cacheDir, "reflow-anchor-$firstChapter.epub")
+            .apply { writeBytes(EpubFixtures.ownFont(font, openType = true, firstChapter = firstChapter)) }
     }
 
     // Finds a page in the first chapter whose start falls cleanly inside the
@@ -188,6 +207,89 @@ class TextReflowAnchorTest {
         } finally {
             closeBook()
         }
+    }
+
+    // Finds a page in the first chapter whose start lands on the exact 4th line
+    // from the bottom with bottom slack pushing remainingHeight strictly above
+    // 4 * lineHeight while still fitting only 4 lines (< 5 * lineHeight) and
+    // staying inside 25 % of column height.
+    private fun calibrateExactFourLineCase(file: File): ReflowAnchorProbe.LookCalibration {
+        val candidateLooks = buildList {
+            for (font in ReflowAnchorProbe.CANDIDATE_FONTS) {
+                add(TextSettings.DEFAULT.change(TextScope.ALL_TEXT_WORKS, TextEdit.Font(font)))
+            }
+            // Fallback side margins keep line-height (27 px) and bottom slack
+            // unchanged while shifting line wraps if plain font switches miss.
+            for (margin in listOf(20, 28, 16, 32)) {
+                for (font in ReflowAnchorProbe.CANDIDATE_FONTS) {
+                    add(
+                        TextSettings.DEFAULT
+                            .change(TextScope.ALL_TEXT_WORKS, TextEdit.Font(font))
+                            .change(TextScope.ALL_TEXT_WORKS, TextEdit.Number(TextNumber.MARGIN, margin)),
+                    )
+                }
+            }
+        }
+        open(file, withBottomSlack = true)
+        try {
+            evaluate("globalThis.samples = []; null")
+            for (pageIndex in 1..24) {
+                turn()
+                if (section() != "0") break
+                evaluate(
+                    "globalThis.samples.push({ pageIndex: $pageIndex, " +
+                        "range: document.querySelector('foliate-view').lastLocation.range.cloneRange() }); null",
+                )
+            }
+            for (chosen in candidateLooks) {
+                applyLook(chosen)
+                val found = evaluate(ReflowAnchorProbe.FIND_FOUR_LINE_FOOTER_CASE_SCRIPT)
+                if (found.isNotEmpty()) {
+                    val parts = found.split('|')
+                    return ReflowAnchorProbe.LookCalibration(chosen, parts[0].toInt(), found)
+                }
+            }
+            throw AssertionError("Could not calibrate an exact 4-line footer page in 24 pages; console: $console")
+        } finally {
+            closeBook()
+        }
+    }
+
+    @Test
+    fun `dado uma página cujo começo cai exatamente na quarta linha de baixo para cima com folga na área útil quando troco a letra então a guarda avança e mantém a maior parte do texto antigo na tela`() {
+        val file = book(firstChapter = 60)
+        val calibration = calibrateExactFourLineCase(file)
+
+        open(file, withBottomSlack = true)
+        repeat(calibration.pageIndex) { turn() }
+        evaluate("globalThis.anchor = document.querySelector('foliate-view').lastLocation.range.cloneRange(); null")
+        val beforeSection = section()
+        val beforeCfi = evaluate("document.querySelector('foliate-view').lastLocation.cfi")
+
+        applyLook(calibration.settings)
+
+        val afterSection = section()
+        val afterCfi = evaluate("document.querySelector('foliate-view').lastLocation.cfi")
+        val overlap = evaluate(ReflowAnchorProbe.OVERLAP_RATIO_SCRIPT).toDouble()
+        val startStillOnScreen = evaluate(ReflowAnchorProbe.START_ON_SCREEN_SCRIPT)
+        val look = calibration.settings.effective()
+        Log.i(
+            "KamayoqMeasure",
+            "Reflow exact 4-line footer guard (${look.font}, margin=${look.margin}, cal ${calibration.details}): " +
+                "section $beforeSection->$afterSection, overlap=$overlap, startOnScreen=$startStillOnScreen, " +
+                "before=$beforeCfi, after=$afterCfi",
+        )
+        assertEquals("Section changed after font reflow", beforeSection, afterSection)
+        assertTrue(
+            "Expected at least 50 % of the previous page to stay on screen, got $overlap " +
+                "(font ${look.font}, margin ${look.margin}, calibration ${calibration.details}, before $beforeCfi, after $afterCfi)",
+            overlap >= 0.5,
+        )
+        assertEquals(
+            "Expected the footer guard to advance past the 4th-from-bottom start line (calibration ${calibration.details})",
+            "false",
+            startStillOnScreen,
+        )
     }
 
     @Test
@@ -379,6 +481,11 @@ class TextReflowAnchorTest {
 
     private companion object {
         const val S24_WIDTH_DP = 384
+        const val S24_HEIGHT_DP = 767
+        const val PAGE_VERTICAL_MARGINS_DP = 48
+        const val DEFAULT_LINE_HEIGHT_DP = 27
+        const val S24_BOTTOM_SLACK_DP = 17
+        const val MIN_SLACK_LINES = 19
     }
 }
 
@@ -387,6 +494,8 @@ internal object ReflowAnchorProbe {
     val CANDIDATE_FONTS = listOf(ReadingFont.GARAMOND, ReadingFont.ATKINSON, ReadingFont.PLEX)
 
     data class Calibration(val font: ReadingFont, val pageIndex: Int, val details: String)
+
+    data class LookCalibration(val settings: TextSettings, val pageIndex: Int, val details: String)
 
     data class KeptPlace(
         val kept: Boolean,
@@ -601,6 +710,151 @@ internal object ReflowAnchorProbe {
                 "if (midPage > startPage && remainingHeight > 0 && remainingHeight <= safeLimit) { " +
                     "return s.pageIndex + '|' + Math.round(remainingHeight) + '|' + Math.round(lineHeight) + '|' + " +
                         "Math.round(availableHeight) + '|' + startPage + '|' + midPage; " +
+                "} " +
+            "} " +
+            "return ''; " +
+        "})()"
+
+    // Calibrates the exact 4th-line-from-bottom case with bottom slack:
+    // 4 rendered lines remain on startPage and remainingHeight exceeds 4 * lineHeight
+    // (failing a raw-pixel threshold), yet fewer than 5 full lines fit from the start
+    // line box to pageBottom and the remaining span stays within 25 % of column height.
+    const val FIND_FOUR_LINE_FOOTER_CASE_SCRIPT =
+        "(() => { " +
+            "const view = document.querySelector('foliate-view'); " +
+            "const pageSize = view.renderer.size; " +
+            "const doc = view.renderer.getContents().find(c => c.index === 0)?.doc; " +
+            "if (!doc || !pageSize) return ''; " +
+            "const win = doc.defaultView; " +
+            "const rootStyle = win.getComputedStyle(doc.documentElement); " +
+            "const rootRect = doc.documentElement.getBoundingClientRect(); " +
+            "const marginTop = parseFloat(rootStyle.getPropertyValue('--page-margin-top')) || 0; " +
+            "const marginBottom = parseFloat(rootStyle.getPropertyValue('--page-margin-bottom')) || 0; " +
+            "const availableHeight = rootRect.height - marginTop - marginBottom; " +
+            "const pageBottom = rootRect.bottom - marginBottom; " +
+            "const firstRect = rects => { for (const r of rects) if (r.width > 0 && r.height > 0) return r; return null; }; " +
+            "const skipped = el => { " +
+                "if (el.nodeType !== 1) return false; " +
+                "const tag = el.localName?.toLowerCase(); " +
+                "return tag === 'script' || tag === 'style' || el.hidden " +
+                    "|| el.hasAttribute?.('cfi-inert') || el.hasAttribute?.('data-foliate-chunk') " +
+                    "|| win.getComputedStyle(el).display === 'none'; " +
+            "}; " +
+            "const textNodesOf = range => { " +
+                "const root = range.commonAncestorContainer; " +
+                "const nodes = []; " +
+                "if (root.nodeType === 3 || root.nodeType === 4) { nodes.push(root); return nodes; } " +
+                "if (skipped(root)) return nodes; " +
+                "const w = doc.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT | NodeFilter.SHOW_CDATA_SECTION, { " +
+                    "acceptNode: n => { " +
+                        "if (n.nodeType === 1) { " +
+                            "if (skipped(n) || !range.intersectsNode(n)) return NodeFilter.FILTER_REJECT; " +
+                            "return NodeFilter.FILTER_SKIP; " +
+                        "} " +
+                        "return range.intersectsNode(n) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP; " +
+                    "} " +
+                "}); " +
+                "for (let n = w.nextNode(); n; n = w.nextNode()) nodes.push(n); " +
+                "return nodes; " +
+            "}; " +
+            "const firstPoint = (range, nodes) => { " +
+                "for (const n of nodes) { " +
+                    "const s = n === range.startContainer ? range.startOffset : 0; " +
+                    "const e = n === range.endContainer ? range.endOffset : n.length; " +
+                    "if (e <= s) continue; " +
+                    "const idx = n.nodeValue.slice(s, e).search(/\\S/); " +
+                    "if (idx < 0) continue; " +
+                    "const r = doc.createRange(); r.setStart(n, s + idx); r.setEnd(n, Math.min(e, s + idx + 1)); " +
+                    "const rect = firstRect(r.getClientRects()); " +
+                    "if (rect) return { node: n, rect }; " +
+                "} " +
+                "const fallback = firstRect(range.getClientRects()); " +
+                "return fallback ? { node: range.startContainer, rect: fallback } : null; " +
+            "}; " +
+            "const lineHeightOf = node => { " +
+                "let el = node.nodeType === 1 ? node : node.parentElement; " +
+                "while (el && el !== doc.body) { " +
+                    "const disp = win.getComputedStyle(el).display; " +
+                    "if (disp === 'block' || disp === 'list-item' || disp === 'table-cell' || disp === 'flex' || disp === 'grid' || disp === 'flow-root') break; " +
+                    "el = el.parentElement; " +
+                "} " +
+                "const st = win.getComputedStyle(el || doc.body); " +
+                "const lh = parseFloat(st.lineHeight); " +
+                "if (Number.isFinite(lh) && lh > 0) return lh; " +
+                "const fs = parseFloat(st.fontSize); " +
+                "return Number.isFinite(fs) && fs > 0 ? fs * 1.4 : 0; " +
+            "}; " +
+            "const midpointRect = (range, nodes) => { " +
+                "const parts = []; let total = 0; " +
+                "for (const n of nodes) { " +
+                    "const s = n === range.startContainer ? range.startOffset : 0; " +
+                    "const e = n === range.endContainer ? range.endOffset : n.length; " +
+                    "if (e <= s || !/\\S/.test(n.nodeValue.slice(s, e))) continue; " +
+                    "parts.push({ node: n, start: s, end: e, len: e - s }); total += e - s; " +
+                "} " +
+                "if (!total) return null; " +
+                "let target = Math.floor(total / 2); " +
+                "for (const p of parts) { " +
+                    "if (target < p.len) { " +
+                        "const text = p.node.nodeValue; " +
+                        "let idx = p.start + target; " +
+                        "while (idx < p.end && !/\\S/.test(text[idx])) idx++; " +
+                        "if (idx >= p.end) { " +
+                            "idx = p.start + target - 1; " +
+                            "while (idx >= p.start && !/\\S/.test(text[idx])) idx--; " +
+                        "} " +
+                        "if (idx >= p.start) { " +
+                            "const r = doc.createRange(); r.setStart(p.node, idx); r.setEnd(p.node, Math.min(p.end, idx + 1)); " +
+                            "const rect = firstRect(r.getClientRects()); " +
+                            "if (rect) return rect; " +
+                        "} " +
+                    "} " +
+                    "target -= p.len; " +
+                "} " +
+                "return null; " +
+            "}; " +
+            "const linesOnPage = (range, nodes, targetPage, startTop, lineHeight) => { " +
+                "const tops = []; " +
+                "for (const n of nodes) { " +
+                    "const s = n === range.startContainer ? range.startOffset : 0; " +
+                    "const e = n === range.endContainer ? range.endOffset : n.length; " +
+                    "if (e <= s || !/\\S/.test(n.nodeValue.slice(s, e))) continue; " +
+                    "const r = doc.createRange(); r.setStart(n, s); r.setEnd(n, e); " +
+                    "for (const rect of r.getClientRects()) { " +
+                        "if (!(rect.width > 0 && rect.height > 0)) continue; " +
+                        "if (Math.floor(rect.left / pageSize + 0.01) !== targetPage) continue; " +
+                        "if (rect.top < startTop - lineHeight * 0.5) continue; " +
+                        "tops.push(rect.top); " +
+                    "} " +
+                "} " +
+                "tops.sort((a, b) => a - b); " +
+                "let count = 0, lastTop = -Infinity; " +
+                "for (const t of tops) { " +
+                    "if (t - lastTop > lineHeight * 0.5) { count++; lastTop = t; } " +
+                "} " +
+                "return count; " +
+            "}; " +
+            "for (const s of globalThis.samples || []) { " +
+                "const nodes = textNodesOf(s.range); " +
+                "const startInfo = firstPoint(s.range, nodes); " +
+                "const startRect = startInfo?.rect ?? null; " +
+                "const midRect = midpointRect(s.range, nodes); " +
+                "if (!startRect || !midRect) continue; " +
+                "const startPage = Math.floor(startRect.left / pageSize + 0.01); " +
+                "const midPage = Math.floor(midRect.left / pageSize + 0.01); " +
+                "if (midPage <= startPage) continue; " +
+                "const lineHeight = lineHeightOf(startInfo.node); " +
+                "if (!(lineHeight > 0) || !(availableHeight > 0)) continue; " +
+                "const remainingHeight = pageBottom - startRect.top; " +
+                "const halfLeading = Math.max(0, (lineHeight - startRect.height) / 2); " +
+                "const remainingFromLineTop = remainingHeight + halfLeading; " +
+                "const visibleLines = linesOnPage(s.range, nodes, startPage, startRect.top, lineHeight); " +
+                "if (visibleLines === 4 " +
+                    "&& remainingHeight > 4 * lineHeight + 1 " +
+                    "&& remainingFromLineTop < 5 * lineHeight - 1 " +
+                    "&& remainingFromLineTop <= availableHeight * 0.25 - 1) { " +
+                    "return [s.pageIndex, Math.round(remainingHeight), Math.round(lineHeight), " +
+                        "Math.round(availableHeight), startPage, midPage, visibleLines].join('|'); " +
                 "} " +
             "} " +
             "return ''; " +

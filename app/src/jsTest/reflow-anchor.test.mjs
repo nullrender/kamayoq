@@ -42,15 +42,41 @@ const fakeRange = (doc, start, end = start, { connected = true } = {}) => {
 }
 
 test('dado o começo nas últimas 4 linhas e o meio na página seguinte, quando decido a página, então avança uma página e acima de 4 linhas fica na do começo', () => {
-    // 3 lines remaining at 18 px / 1.5 (81 px <= 4 * 27 = 108 px <= 175 px).
+    // 3 lines remaining at 18 px / 1.5 (81 px -> 3 lines <= 4, and 81 <= 175 px).
     assert.equal(chooseReflowPage(caseOf({ remainingHeight: 81 })), 5)
-    // Exact 4-line boundary still advances.
+    // Exact 4-line height with zero bottom slack still advances.
     assert.equal(chooseReflowPage(caseOf({ remainingHeight: 108 })), 5)
-    // Just above 4 lines stays on the start page so no unread text is skipped.
-    assert.equal(chooseReflowPage(caseOf({ remainingHeight: 109 })), 4)
+    // 5 full lines (5 * 27 = 135 px) stay on the start page so no unread text is skipped.
+    assert.equal(chooseReflowPage(caseOf({ remainingHeight: 135 })), 4)
     // Small font (14 px / 1.2 = 16.8 px): 120 px is inside the last quarter (17 %)
     // yet spans over 7 lines, so the 4-line limit keeps the start page.
     assert.equal(chooseReflowPage(caseOf({ lineHeight: 16.8, remainingHeight: 120 })), 4)
+})
+
+test('dado o começo na 4ª linha de baixo para cima com folga na área útil, quando decido a página, então avança uma página e na 5ª linha fica na do começo', () => {
+    // Frame height 767 px with 24 px top/bottom margins gives 719 px usable height
+    // (pageBottom = 743 px). At 18 px / 1.5 (27 px line-height), 26 lines take 702 px,
+    // leaving 17 px of slack below the last line. A start on the 4th line from the
+    // bottom (top = 619, followed by 646, 673, 700) leaves 743 - 619 = 124 px:
+    // strictly above 4 * 27 = 108 px yet fitting only 4 lines (< 5 * 27 = 135 px),
+    // and still below the 25 % cap (179.75 px).
+    const s24 = changes => caseOf({
+        startPage: 2,
+        midPage: 3,
+        availableHeight: 719,
+        lineHeight: 27,
+        columnCount: 1,
+        columnInSpread: 0,
+        ...changes,
+    })
+    // 4th line from bottom (top = 619 -> 124 px remaining): 4 lines fit, so advance.
+    assert.equal(chooseReflowPage(s24({ remainingHeight: 124 })), 3)
+    // Still only 4 full lines (4 * 27 + 26 px slack = 134 px < 5 * 27 = 135 px): advance.
+    assert.equal(chooseReflowPage(s24({ remainingHeight: 134 })), 3)
+    // Exact 5-line boundary (5 * 27 = 135 px): 5 lines fit, so stay on the start page.
+    assert.equal(chooseReflowPage(s24({ remainingHeight: 135 })), 2)
+    // 5th line from bottom on the same column (top = 592 -> 743 - 592 = 151 px): stay.
+    assert.equal(chooseReflowPage(s24({ remainingHeight: 151 })), 2)
 })
 
 test('dado letra grande em que 4 linhas passam de um quarto da tela, quando o começo cai até um quarto ou acima dele, então o teto de um quarto decide', () => {
