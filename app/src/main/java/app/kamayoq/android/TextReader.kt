@@ -9,6 +9,7 @@ import android.view.accessibility.AccessibilityManager
 import android.webkit.WebView
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +44,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
@@ -204,6 +206,22 @@ fun TextReader(
     var marker by remember(archive) { mutableStateOf(session.startMarker) }
     // The end block shows over the last page until Previous page or another move leaves it.
     var atEnd by remember(archive) { mutableStateOf(false) }
+    val currentTouchExploration by rememberUpdatedState(touchExploration)
+    val currentFlow by rememberUpdatedState(flow)
+    fun handleTap(x: Double) {
+        if (!ready) return
+        when (TapZones.of(x, currentFlow)) {
+            TapZone.CONTROLS -> controlsShown = currentTouchExploration || !controlsShown
+            TapZone.PREVIOUS -> {
+                if (!currentTouchExploration) controlsShown = false
+                if (atEnd) atEnd = false else webView?.goToPreviousPage()
+            }
+            TapZone.NEXT -> {
+                if (!currentTouchExploration) controlsShown = false
+                if (!atEnd) webView?.goToNextPage()
+            }
+        }
+    }
 
     ImmersiveScreen()
     val previousPage = stringResource(R.string.reader_previous_page)
@@ -291,19 +309,7 @@ fun TextReader(
                                             }
                                         }
                                     }
-                                    is PageMessage.Tap -> if (ready) {
-                                        when (TapZones.of(message.x, flow)) {
-                                            TapZone.CONTROLS -> controlsShown = touchExploration || !controlsShown
-                                            TapZone.PREVIOUS -> {
-                                                if (!touchExploration) controlsShown = false
-                                                if (atEnd) atEnd = false else goToPreviousPage()
-                                            }
-                                            TapZone.NEXT -> {
-                                                if (!touchExploration) controlsShown = false
-                                                if (!atEnd) goToNextPage()
-                                            }
-                                        }
-                                    }
+                                    is PageMessage.Tap -> handleTap(message.x)
                                     is PageMessage.Hyphenation -> hyphenates = message.available
                                     PageMessage.End -> if (ready) {
                                         sectionFailure = 0
@@ -335,7 +341,7 @@ fun TextReader(
                     },
                 )
             }
-            if (atEnd) EndOfText(end)
+            if (atEnd) EndOfText(end, onTap = { handleTap(it) })
             }
             TextReaderFooter(look.footer, progress, shown.colors)
         }
@@ -489,9 +495,19 @@ fun TextReader(
  * offers the next one, with the Strip's own words.
  */
 @Composable
-private fun EndOfText(end: TextEnd) {
+private fun EndOfText(end: TextEnd, onTap: (Double) -> Unit) {
+    val tap by rememberUpdatedState(onTap)
     Box(
-        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            // Takes the page's touches while the WebView is hidden under the block, without
+            // clickable semantics so TalkBack keeps the page's actions and the chapter button.
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    if (size.width > 0) tap(offset.x.toDouble() / size.width)
+                }
+            },
         contentAlignment = Alignment.Center,
     ) {
         Column(
