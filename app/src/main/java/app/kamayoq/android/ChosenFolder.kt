@@ -96,7 +96,10 @@ open class ChosenFolder(private val context: Context) {
      * The entries inside the `Backups` subfolder of [tree], or empty when `Backups` does not exist
      * yet. Never creates the folder.
      */
-    open fun backupEntries(tree: Uri): List<FolderEntry> = emptyList()
+    open fun backupEntries(tree: Uri): List<FolderEntry> {
+        val backups = BaseFolder.find(children(tree, rootId(tree)), BaseSubfolder.BACKUPS) ?: return emptyList()
+        return children(tree, backups.id)
+    }
 
     /** One query for all the children of a folder, with every column the scan needs. */
     open fun children(tree: Uri, folderId: String): List<FolderEntry> {

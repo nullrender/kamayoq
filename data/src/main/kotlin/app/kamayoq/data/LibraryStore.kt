@@ -861,7 +861,8 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
         database.progressOutboxQueries.pendingKavita().executeAsOne().toInt()
 
     /** How many present works on this device came from a Kavita server that is no longer connected. */
-    fun disconnectedKavitaWorkCount(): Int = 0
+    fun disconnectedKavitaWorkCount(): Int =
+        database.workVersionQueries.disconnectedKavitaWorkCount().executeAsOne().toInt()
 
     /**
      * Disconnects the stored Kavita server. By default its works, progress and reading states stay;

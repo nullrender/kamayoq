@@ -30,6 +30,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -107,12 +108,51 @@ internal fun SettingsScreen(
             style = MaterialTheme.typography.headlineMedium,
             modifier = Modifier.padding(vertical = 8.dp).semantics { heading() },
         )
+        val folderError = folderAccessRefused || folderAccessLost
+        val folderStatus = when {
+            folderAccessRefused -> stringResource(R.string.folder_access_refused)
+            folderAccessLost -> stringResource(R.string.folder_access_lost)
+            !hasFolder -> stringResource(R.string.settings_folder_none)
+            !folderName.isNullOrBlank() -> folderName
+            else -> null
+        }
+        val resources = LocalResources.current
+        val kavitaStatus = if (kavitaConnected) {
+            kavitaAddress?.takeIf { it.isNotBlank() }?.let { address ->
+                kavitaLastSyncAt?.let { syncedAt ->
+                    stringResource(
+                        R.string.settings_kavita_connected_synced,
+                        address,
+                        elapsedText(resources, syncedAt, now),
+                    )
+                } ?: address
+            }
+        } else if (kavitaKeptWorks > 0) {
+            pluralStringResource(R.plurals.settings_kavita_disconnected_kept, kavitaKeptWorks, kavitaKeptWorks)
+        } else {
+            stringResource(R.string.settings_kavita_disconnected)
+        }
         Group(R.string.settings_folder) {
+            folderStatus?.let { status ->
+                Text(
+                    status,
+                    style = MaterialTheme.typography.bodyMedium,
+                    // Error contrast on background is 6.03:1 (light) and 11.20:1 (dark), both above 4.5:1.
+                    color = if (folderError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             OutlinedButton(onClick = onChooseFolder) {
                 Text(stringResource(if (hasFolder) R.string.change_folder else R.string.choose_folder))
             }
         }
         Group(R.string.settings_kavita) {
+            kavitaStatus?.let { status ->
+                Text(
+                    status,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             OutlinedButton(onClick = onOpenKavita) { Text(stringResource(R.string.kavita_connect)) }
             if (kavitaConnected) {
                 TextButton(
@@ -138,6 +178,14 @@ internal fun SettingsScreen(
         // A backup is written into the chosen folder, so it needs one that can be read.
         if (folderReadable) {
             Group(R.string.settings_backup) {
+                val backupStatus = lastBackupAt?.let {
+                    stringResource(R.string.settings_backup_last, backupDateText(it, zone))
+                } ?: stringResource(R.string.settings_backup_none)
+                Text(
+                    backupStatus,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 BackupRow(backingUp, backupResult, backupPlace, onBackUp)
             }
         }

@@ -33,8 +33,10 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.time.DateTimeException
 import java.time.Instant
+import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.format.ResolverStyle
 
 /**
  * Everything the app knows about the reading, except the works' files (rule of 28/10/2026). Works
@@ -175,6 +177,9 @@ object BackupFormat {
     private val json = Json { prettyPrint = true }
 
     private val fileTime = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm")
+    // Strict parsing with proleptic year rejects nonexistent dates such as February 31.
+    private val strictFileTime = DateTimeFormatter.ofPattern("uuuu-MM-dd_HH-mm").withResolverStyle(ResolverStyle.STRICT)
+    private val backupNamePattern = Regex("""^kamayoq_(\d{4}-\d{2}-\d{2}_\d{2}-\d{2})(?: \(\d+\))?\.json$""")
 
     fun write(backup: Backup): String = json.encodeToString(BackupFile.serializer(), BackupFile.of(backup))
 
@@ -263,7 +268,18 @@ object BackupFormat {
      * read from the names written by [fileName] (including provider suffixes such as ` (1)`).
      * Folders and unrelated files are ignored. Null when none is present.
      */
-    fun latestBackup(entries: List<FolderEntry>, zone: ZoneId): Instant? = null
+    fun latestBackup(entries: List<FolderEntry>, zone: ZoneId): Instant? =
+        entries.asSequence()
+            .filterNot { it.isFolder }
+            .mapNotNull { entry ->
+                val timestamp = backupNamePattern.matchEntire(entry.name)?.groupValues?.get(1) ?: return@mapNotNull null
+                try {
+                    LocalDateTime.parse(timestamp, strictFileTime).atZone(zone).toInstant()
+                } catch (_: DateTimeException) {
+                    null
+                }
+            }
+            .maxOrNull()
 }
 
 // The file's own shape, apart from the app's types, so a change in the app never changes the file

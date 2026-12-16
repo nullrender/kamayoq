@@ -123,6 +123,7 @@ class KavitaSync(
             val pagesRead = import.run(key)
             access.rememberLibraries(client.libraries(server.address, key).filter { it.id in server.marked })
             progress.all(server.address, key, pagesRead)
+            access.recordSync(now())
         } finally {
             // What was written before a failure counts too.
             changed()

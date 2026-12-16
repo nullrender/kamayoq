@@ -25,6 +25,7 @@ private const val KEYSTORE = "AndroidKeyStore"
 private const val SECRET_ALIAS = "kavita-key"
 private const val ADDRESS = "address"
 private const val LIBRARIES = "libraries"
+private const val LAST_SYNC_AT = "last_sync_at"
 
 /**
  * The connection the person made. The key file stays in the folder Android never copies: the secret
@@ -146,10 +147,13 @@ class KavitaAccess(
         .associate { it.substringBefore(':').toInt() to it.substringAfter(':') }
 
     /** When this device last completed a sync with Kavita, or null when none succeeded yet. */
-    fun lastSyncAt(): Instant? = null
+    fun lastSyncAt(): Instant? =
+        preferences.getString(LAST_SYNC_AT, null)?.let { runCatching { Instant.parse(it) }.getOrNull() }
 
     /** Remembers when a sync with Kavita completed on this device. */
-    fun recordSync(at: Instant) {}
+    fun recordSync(at: Instant) {
+        preferences.edit().putString(LAST_SYNC_AT, at.toString()).apply()
+    }
 
     /**
      * Drops the saved key and address, and invalidates any in-flight [connect] so a slow answer
@@ -161,7 +165,7 @@ class KavitaAccess(
     fun clear(forgetLibraries: Boolean = true) {
         attempts.incrementAndGet()
         keys.delete()
-        val editor = preferences.edit().remove(ADDRESS)
+        val editor = preferences.edit().remove(ADDRESS).remove(LAST_SYNC_AT)
         if (forgetLibraries) editor.remove(LIBRARIES)
         editor.apply()
     }

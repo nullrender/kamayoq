@@ -91,6 +91,11 @@ disconnectedKavitaSources:
 SELECT source FROM work_version
 WHERE origin = 'kavita' AND source LIKE 'disconnected:%';
 
+disconnectedKavitaWorkCount:
+SELECT count(DISTINCT work_id)
+FROM work_version
+WHERE origin = 'kavita' AND present = 1 AND source LIKE 'disconnected:%';
+
 isWorkFromConnectedKavita:
 SELECT EXISTS (
     SELECT 1 FROM work_version

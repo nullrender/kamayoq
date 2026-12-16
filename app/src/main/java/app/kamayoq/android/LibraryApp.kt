@@ -58,6 +58,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import app.kamayoq.core.backup.BackupFormat
 import app.kamayoq.core.library.IgnoreReason
 import app.kamayoq.core.library.IgnoredFile
 import app.kamayoq.core.library.StateFilter
@@ -92,6 +93,13 @@ private const val TAG = "Kamayoq"
 /** A work's line in the Library; [newCount] counts its chapters new since the last visit (FEATURES, part 2). */
 internal data class WorkRow(val work: StoredWork, val chapterCount: Int, val state: ReadingState? = null, val newCount: Int = 0)
 
+private data class StoreStatus(
+    val empty: Boolean,
+    val kavitaAddress: String?,
+    val kavitaLastSyncAt: Instant?,
+    val keptWorks: Int,
+)
+
 /**
  * The first percurso's screens: choose the folder, see its works, see a work's chapters and the
  * files the folder convention left out. The folder is read again each time the app opens.
@@ -118,6 +126,12 @@ fun LibraryApp(
     // The address of a restored server whose key must be typed again.
     var kavitaKeyFor by remember { mutableStateOf<String?>(null) }
     var kavitaConnected by remember { mutableStateOf(false) }
+    var kavitaAddress by remember { mutableStateOf<String?>(null) }
+    var kavitaLastSyncAt by remember { mutableStateOf<Instant?>(null) }
+    var kavitaKeptWorks by remember { mutableStateOf(0) }
+    var folderName by remember { mutableStateOf<String?>(null) }
+    var folderBackupAt by remember { mutableStateOf<Instant?>(null) }
+    var foregroundCount by remember { mutableStateOf(0) }
     var confirmingDisconnect by rememberSaveable { mutableStateOf(false) }
     var deleteWorksOnDisconnect by rememberSaveable { mutableStateOf(false) }
     var disconnectSummary by remember { mutableStateOf<KavitaDisconnectSummary?>(null) }
@@ -263,13 +277,16 @@ fun LibraryApp(
         disconnectingKavita = true
         scope.launch {
             try {
-                val (loaded, isEmptyNow) = withContext(Dispatchers.IO) {
+                val (loaded, isEmptyNow, keptWorks) = withContext(Dispatchers.IO) {
                     kavitaSync.disconnect(deleteWorks)
-                    readRows() to store.isEmpty()
+                    Triple(readRows(), store.isEmpty(), store.disconnectedKavitaWorkCount())
                 }
                 kavita.keyDraft.value = ""
                 kavita.addressDraft.value = ""
                 kavitaConnected = false
+                kavitaAddress = null
+                kavitaLastSyncAt = null
+                kavitaKeptWorks = keptWorks
                 kavitaFailed = false
                 kavitaKeyFor = null
                 confirmingDisconnect = false
@@ -294,6 +311,10 @@ fun LibraryApp(
                 accessRefused = true
                 return@rememberLauncherForActivityResult
             }
+            if (chosen != tree) {
+                folderName = null
+                folderBackupAt = null
+            }
             tree = chosen
             accessLost = false
             accessRefused = false
@@ -317,13 +338,54 @@ fun LibraryApp(
     val kavitaChanges by kavitaSync.changes.collectAsState()
     // Any change to the works may end the empty app, or begin it: a restore whose works are all
     // out of the list and a Kavita server connected change no row.
-    LaunchedEffect(rows, restoreResult, showKavita, kavitaChanges) {
-        val (isEmptyNow, hasServer) = withContext(Dispatchers.IO) {
-            store.isEmpty() to (store.kavitaServer() != null)
+    LaunchedEffect(rows, restoreResult, showKavita, kavitaChanges, tab) {
+        val status = withContext(Dispatchers.IO) {
+            val server = store.kavitaServer()
+            StoreStatus(
+                empty = store.isEmpty(),
+                kavitaAddress = server?.address,
+                kavitaLastSyncAt = if (server != null) kavitaSync.lastSyncAt() else null,
+                keptWorks = store.disconnectedKavitaWorkCount(),
+            )
         }
-        empty = isEmptyNow
-        kavitaConnected = hasServer
-        if (hasServer) disconnectedOutcome = null
+        empty = status.empty
+        kavitaConnected = status.kavitaAddress != null
+        kavitaAddress = status.kavitaAddress
+        kavitaLastSyncAt = status.kavitaLastSyncAt
+        kavitaKeptWorks = status.keptWorks
+        if (status.kavitaAddress != null) disconnectedOutcome = null
+    }
+    // Folder display name and Backups listing stay off the main thread and never create subfolders.
+    // backups.lastWrittenAt only triggers a fresh listing after a write; the shown date comes from Backups/.
+    LaunchedEffect(tab, tree, accessLost, accessRefused, backups.lastWrittenAt, foregroundCount) {
+        val current = tree
+        if (current == null || accessLost || accessRefused) {
+            folderName = null
+            folderBackupAt = null
+            return@LaunchedEffect
+        }
+        if (tab != AppTab.SETTINGS) return@LaunchedEffect
+        val (name, latestBackup) = withContext(Dispatchers.IO) {
+            val displayName = try {
+                folder.name(current)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Reading the chosen folder's name failed", e)
+                null
+            }
+            val latest = try {
+                BackupFormat.latestBackup(folder.backupEntries(current), ZoneId.systemDefault())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Listing backups in the chosen folder failed", e)
+                null
+            }
+            displayName to latest
+        }
+        folderName = name
+        folderBackupAt = latestBackup
     }
     LaunchedEffect(confirmingDisconnect) {
         if (confirmingDisconnect && disconnectSummary == null) {
@@ -359,6 +421,7 @@ fun LibraryApp(
     // At every return, not only when the screen is made: Back only sends the app to the background
     // since Android 12, and the product design wants the folder read each time the app opens.
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        foregroundCount++
         scope.launch { importKavita() }
         val saved = tree ?: return@LifecycleEventEffect
         if (folder.canRead(saved)) scope.launch { refresh(saved) } else accessLost = true
@@ -646,6 +709,13 @@ fun LibraryApp(
                                 deleteWorksOnDisconnect = false
                                 disconnectSummary = null
                             },
+                            folderName = folderName,
+                            folderAccessLost = accessLost,
+                            folderAccessRefused = accessRefused,
+                            kavitaAddress = kavitaAddress,
+                            kavitaLastSyncAt = kavitaLastSyncAt,
+                            kavitaKeptWorks = kavitaKeptWorks,
+                            lastBackupAt = folderBackupAt,
                         )
                         AppTab.LIBRARY -> LibraryScreen(
                             rows = rows,

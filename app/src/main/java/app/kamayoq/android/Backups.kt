@@ -16,9 +16,11 @@ import kotlinx.coroutines.launch
  */
 class Backups(
     private val scope: CoroutineScope,
-    private val context: Context? = null,
+    context: Context? = null,
     private val now: () -> Instant = Instant::now,
 ) {
+    private val preferences = context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
     var running by mutableStateOf(false)
         private set
     var result by mutableStateOf<BackupResult?>(null)
@@ -29,7 +31,9 @@ class Backups(
         private set
 
     /** When this app last wrote a verified backup, or null if none was recorded here yet. */
-    var lastWrittenAt by mutableStateOf<Instant?>(null)
+    var lastWrittenAt by mutableStateOf<Instant?>(
+        preferences?.getString(KEY_LAST_WRITTEN_AT, null)?.let { runCatching { Instant.parse(it) }.getOrNull() },
+    )
         private set
 
     /**
@@ -44,8 +48,18 @@ class Backups(
         scope.launch {
             val (writtenTo, outcome) = write()
             writtenTo?.let { place = it }
+            if (outcome is BackupResult.Written) {
+                val at = now()
+                preferences?.edit()?.putString(KEY_LAST_WRITTEN_AT, at.toString())?.apply()
+                lastWrittenAt = at
+            }
             result = outcome
             running = false
         }
+    }
+
+    private companion object {
+        const val PREFS = "backups"
+        const val KEY_LAST_WRITTEN_AT = "last_written_at"
     }
 }

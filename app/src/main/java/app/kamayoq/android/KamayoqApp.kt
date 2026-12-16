@@ -52,7 +52,7 @@ open class KamayoqApp : Application() {
         kavitaSync = KavitaSync(store, kavita, File(cacheDir, "kavita"), covers = covers, downloadFolder = File(filesDir, "downloads"))
         opening = ChapterOpening(this, folder, store, kavitaSync::chapterFile)
         // Lives as long as the app: a backup started on a screen that goes away still ends.
-        backups = Backups(MainScope())
+        backups = Backups(MainScope(), this)
         // The same for a restore: its confirmation and result outlive a recreated screen.
         restores = Restores(MainScope())
     }
