@@ -19,3 +19,15 @@ export const withinSpan = (start, end, value) => {
     const last = end - Math.min(1e-4, (end - start) / 2)
     return Math.min(last, start + Math.min(1, Math.max(0, value)) * (end - start))
 }
+
+// What an anchor finds in a document, or null when it finds nothing or fails.
+const anchorIn = (doc, anchor) => {
+    try { return anchor(doc) ?? null } catch { return null }
+}
+
+/**
+ * Resolves a saved place's anchor in [doc], falling back to the chapter's own start when the saved
+ * place no longer resolves, and to 0 (the section's start) when neither resolves.
+ */
+export const anchorWithFallback = (place, fallback) => doc =>
+    anchorIn(doc, place) ?? anchorIn(doc, fallback) ?? 0

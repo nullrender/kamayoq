@@ -5,7 +5,7 @@ import { relocatedMessage, contentsOf, navigationQueue, chapterOf, chapterFracti
 import { elementOf, markerOf } from './markers.js'
 import { DEFAULT_LOOK, checkedLook, stylesOf, sidesOf, markAligned, hostBackgroundOf, hyphenatesIn, probeLanguage } from './look.js'
 import { tapFraction } from './taps.js'
-import { neighbourOf, withinSpan } from './moves.js'
+import { anchorWithFallback, neighbourOf, withinSpan } from './moves.js'
 
 const send = message => kamayoqBridge.postMessage(JSON.stringify(message))
 // What tells where the reader is leaves in order: a place may wait for its chapter to be measured.
@@ -256,17 +256,12 @@ const startOf = index => {
         const place = view.resolveNavigation(index.position)
         const own = typeof index.start === 'string' && inBook(index.start) ? view.resolveNavigation(index.start) : null
         if (own?.index !== place.index || typeof place.anchor !== 'function' || typeof own.anchor !== 'function') return index.position
-        return { index: place.index, anchor: doc => anchorIn(doc, place.anchor) ?? anchorIn(doc, own.anchor) ?? 0 }
+        return { index: place.index, anchor: anchorWithFallback(place.anchor, own.anchor) }
     }
     // A chapter of a split file with no place yet, or whose place is gone: its own start (milestone B7).
     if (typeof index.start === 'string' && inBook(index.start)) return index.start
     if (Number.isInteger(index.section) && inBook(index.section)) return index.section
     return null
-}
-
-// What an anchor finds in a document, or null when it finds nothing or fails.
-const anchorIn = (doc, anchor) => {
-    try { return anchor(doc) ?? null } catch { return null }
 }
 
 // The paginator's atEnd, checked against its own units: on the emulator it said true at the end of
