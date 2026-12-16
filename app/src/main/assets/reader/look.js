@@ -318,6 +318,11 @@ const isRootOnlySelector = selectorText => {
     return parts.length > 0 && parts.every(isSingleRootSelector)
 }
 
+const isPseudoElementOnlySelector = selectorText => {
+    const parts = splitSelectors(selectorText)
+    return parts.length > 0 && parts.every(sel => TRAILING_PSEUDO_ELEMENT.test(sel))
+}
+
 const qualifySelector = (selectorText, parentSelector) => {
     if (!parentSelector) return selectorText
     return splitSelectors(selectorText)
@@ -374,6 +379,16 @@ const hasPotentialBackground = (style, resolve) => {
     // Shorthands containing var() leave the background-color longhand empty in CSSOM.
     const shorthand = style.getPropertyValue('background').trim()
     return Boolean(shorthand && DYNAMIC_COLOR.test(shorthand))
+}
+
+// Resolves a static non-transparent background-color declared directly on a rule, so pseudo-elements
+// (which cannot be queried or marked as DOM boxes) can judge their own text color against it.
+const resolveOwnBackground = (style, resolve) => {
+    const rawBg = style.getPropertyValue('background-color').trim()
+    if (!rawBg || INHERITED_COLOR.test(rawBg) || /^initial$/i.test(rawBg) || DYNAMIC_COLOR.test(rawBg)) return null
+    const resolved = resolve(rawBg)
+    const parsed = resolved ? parseColor(resolved) : null
+    return parsed && parsed.a > 0 ? parsed : null
 }
 
 // Per-document index of book-authored color declarations, kept until the document is unloaded.
@@ -496,12 +511,15 @@ const indexDocument = doc => {
                             const resolved = resolve(raw)
                             const parsed = resolved ? parseColor(resolved) : null
                             if (parsed && parsed.a > 0) {
+                                const ownBg = isPseudoElementOnlySelector(effectiveSelector)
+                                    ? resolveOwnBackground(rule.style, resolve)
+                                    : null
                                 rules.push({
                                     style: rule.style, value: raw, priority, resolved, isRootOnly: rootOnly,
-                                    overridden: false, applied: null,
+                                    ownBg, overridden: false, applied: null,
                                 })
                                 if (!rootOnly) boxRules.push({
-                                    selectorText: effectiveSelector, conditions, value: raw, priority, resolved,
+                                    selectorText: effectiveSelector, conditions, value: raw, priority, resolved, ownBg,
                                 })
                             } else if (parsed && parsed.a <= 0 && !rootOnly) {
                                 // Keep transparent rules in box cascade order so earlier rules cannot
@@ -748,6 +766,13 @@ const makeDecider = (bgParsed, fallback) => {
     }
 }
 
+// Translucent pseudo-element backgrounds composite over the background behind them, matching boxes.
+const decideAgainstOwnBg = (resolved, ownBg, underBg, themeText, themeBackground) => {
+    if (!underBg || (ownBg.a < 1 && underBg.a < 1) || !themeText) return resolved
+    const bg = ownBg.a < 1 ? compositeOver(ownBg, underBg) : ownBg
+    return readableAgainstParsed(resolved, bg, fallbackFor(bg, themeText, themeBackground))
+}
+
 const ensureStyle = (doc, current, prepend) => {
     if (current || !doc.head) return current
     const style = doc.createElement('style')
@@ -764,10 +789,15 @@ const applyContrastState = (doc, state, background, text) => {
 
     const themeBgParsed = background ? parseColor(background) : null
     const decideTheme = makeDecider(themeBgParsed, text)
+    const decideEntry = (resolved, ownBg, underBg, decideUnder) => (
+        ownBg
+            ? decideAgainstOwnBg(resolved, ownBg, underBg, text, background)
+            : decideUnder(resolved)
+    )
 
     const rootActiveColors = text ? [text] : []
     for (const entry of state.rules) {
-        const next = decideTheme(entry.resolved)
+        const next = decideEntry(entry.resolved, entry.ownBg, themeBgParsed, decideTheme)
         applyEntryWith(entry, next)
         if (entry.isRootOnly && next) rootActiveColors.push(next)
     }
@@ -787,7 +817,9 @@ const applyContrastState = (doc, state, background, text) => {
         if (needsThemeLink) linkCss.push(`:where(a:any-link) { color: ${text}; }`)
 
         if (state.boxGroups.length) {
-            const themeRuleColors = state.boxRules.map(rule => (rule.resolved ? decideTheme(rule.resolved) : null))
+            const themeRuleColors = state.boxRules.map(rule => (
+                rule.resolved ? decideEntry(rule.resolved, rule.ownBg, themeBgParsed, decideTheme) : null
+            ))
             const layerRuleColors = []
             const layerInheritedColors = []
             const layerLinkColors = []
@@ -825,7 +857,9 @@ const applyContrastState = (doc, state, background, text) => {
                 }
                 layerLinkColors.push(nextLinkColor)
 
-                const nextRuleColors = state.boxRules.map(rule => (rule.resolved ? decideGroup(rule.resolved) : null))
+                const nextRuleColors = state.boxRules.map(rule => (
+                    rule.resolved ? decideEntry(rule.resolved, rule.ownBg, bgParsed, decideGroup) : null
+                ))
                 const rulesDiffer = nextRuleColors.some((color, i) => color !== parentRuleColors[i])
                 if (rulesDiffer) {
                     for (let i = 0; i < state.boxRules.length; i++) {
