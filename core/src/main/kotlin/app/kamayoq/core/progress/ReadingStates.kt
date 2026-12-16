@@ -22,7 +22,8 @@ object ReadingStates {
 
     /**
      * The state the work moves to by itself when [chapterId]'s progress goes from [before] to
-     * [after], or null when it stays as [state].
+     * [after], or null when it stays as [state]. Only a chapter or volume without a read mark
+     * before starts or resumes the work; rereading one already marked read keeps the state.
      */
     fun afterSave(
         state: ReadingState?,
@@ -39,7 +40,7 @@ object ReadingStates {
             ReadingState.READING, ReadingState.DROPPED, ReadingState.COMPLETED -> return null
         }
         val advanced = if (type == WorkType.BOOKS) {
-            bookAdvanced(chapterId, after, mark, threshold)
+            bookAdvanced(chapterId, before, after, mark, threshold)
         } else {
             chapterEnded(before, after)
         }
@@ -47,9 +48,9 @@ object ReadingStates {
     }
 
     /**
-     * Completed, when an event finishes the work: [finishedLast] says the event finished the last
-     * chapter there is (reading it to its end, or marking it read), and [everyChapterRead] that with
-     * it every chapter is read. Null when the state stays.
+     * Completed, when an event finishes the work: [finishedLast] says the event marked the last
+     * chapter read for the first time (reading it to its end, or marking it read), and
+     * [everyChapterRead] that with it every chapter is read. Null when the state stays.
      */
     fun afterFinishing(
         state: ReadingState?,
@@ -67,9 +68,10 @@ object ReadingStates {
     }
 
     /**
-     * Completed, when a reader save of a chapter from [before] to [after] finishes the work:
-     * [isLast] says this is the last chapter there is and [everyChapterRead] that with it every
-     * chapter is read. Null when the state stays.
+     * Completed, when a reader save of a chapter from [before] to [after] finishes the work for
+     * the first time (no read mark in [before], one in [after]): [isLast] says this is the last
+     * chapter there is and [everyChapterRead] that with it every chapter is read. Null when the
+     * state stays, including when rereading a chapter already marked read.
      */
     fun afterFinishing(
         state: ReadingState?,
@@ -80,7 +82,7 @@ object ReadingStates {
         isLast: Boolean,
         everyChapterRead: Boolean,
     ): ReadingState? {
-        val finishedThis = after.readMark != null && (before.readMark == null || after.completeReads > before.completeReads)
+        val finishedThis = before.readMark == null && after.readMark != null
         return afterFinishing(state, type, publication, finishedLast = isLast && finishedThis, everyChapterRead = everyChapterRead)
     }
 
@@ -99,16 +101,25 @@ object ReadingStates {
         (type == WorkType.BOOKS || publication.status == null || publication.status == PublicationStatus.CANCELLED)
 
     // A book is one long reading unit: a chapter's end would come too late, so it counts how far in.
-    private fun bookAdvanced(chapterId: String, after: ChapterProgress, mark: StateMark?, threshold: Int): Boolean {
+    // A volume that already had a read mark before is a reread and does not move the state.
+    private fun bookAdvanced(
+        chapterId: String,
+        before: ChapterProgress,
+        after: ChapterProgress,
+        mark: StateMark?,
+        threshold: Int,
+    ): Boolean {
+        if (before.readMark != null) return false
         val fraction = (after.position as? TextPosition)?.fraction?.value ?: return false
         // A mark in another volume says nothing about this one: here the reading counts from its start.
         val from = mark?.takeIf { it.chapterId == chapterId }?.fraction?.value ?: BasisPoints.START
         return fraction - from >= threshold
     }
 
-    // Reading to the end counts one more complete read; a mark by hand counts none, and is not reading.
+    // Reading an unread chapter to its end counts one more complete read; rereading a read one
+    // keeps the state, and a mark by hand counts no read and is not reading.
     private fun chapterEnded(before: ChapterProgress, after: ChapterProgress): Boolean =
-        after.completeReads > before.completeReads
+        before.readMark == null && after.completeReads > before.completeReads
 
     /**
      * 2 % to start and 1 % to resume, in basis points: the hypothesis of FEATURES, part 3, to compare

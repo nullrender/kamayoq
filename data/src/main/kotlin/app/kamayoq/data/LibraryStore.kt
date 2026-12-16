@@ -1232,8 +1232,8 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
     }
 
     /**
-     * Completed by itself when this save finished [chapterId] (a new read mark or one more complete
-     * read) and it is the last chapter there is, with every other one read (core ReadingStates).
+     * Completed by itself when this save marked [chapterId] read for the first time and it is the
+     * last chapter there is, with every other one read (core ReadingStates).
      */
     private fun finishedBy(
         workId: String,
@@ -1243,13 +1243,12 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
         before: ChapterProgress,
         after: ChapterProgress,
     ): ReadingState? {
-        val finishedThis = after.readMark != null && (before.readMark == null || after.completeReads > before.completeReads)
-        // Most saves are a page turn: the chapters are read only when a chapter has just ended.
-        if (!finishedThis) return null
+        // Most saves are a page turn: the chapters are read only when an unread chapter just got a read mark.
+        if (before.readMark != null || after.readMark == null) return null
         val chapters = chapters(workId)
-        val finishedLast = chapters.lastOrNull()?.id == chapterId
-        val everyRead = finishedLast && chapters.all { it.id == chapterId || progress(it.id).readMark != null }
-        return ReadingStates.afterFinishing(state, type, details(workId).publication, finishedLast, everyRead)
+        val isLast = chapters.lastOrNull()?.id == chapterId
+        val everyRead = isLast && chapters.all { it.id == chapterId || progress(it.id).readMark != null }
+        return ReadingStates.afterFinishing(state, type, details(workId).publication, before, after, isLast, everyRead)
     }
 
     // A book's place where the work reopens; a chapter counts by its end, so it needs no mark.
