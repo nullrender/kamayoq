@@ -15,6 +15,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.w3c.dom.Node
 import org.xml.sax.InputSource
 
 class EpubFixturesTest {
@@ -52,6 +53,7 @@ class EpubFixturesTest {
             EpubFixtures.shortLeadPositions(),
             EpubFixtures.positionsCompiled(),
             EpubFixtures.largeSections(),
+            EpubFixtures.wrappedLargeSection(),
             EpubFixtures.novel(),
         )
 
@@ -272,5 +274,36 @@ class EpubFixturesTest {
             assertContains(entries.text("OEBPS/styles/s$number.css"), "section $number")
         }
         assertContains(entries.text("OEBPS/nav.xhtml"), """href="s2.xhtml#cap-2-15"""")
+    }
+
+    @Test
+    fun `dado o livro com seção grande embrulhada, então a primeira passa de 512 KiB com todo o texto dentro de body div div e a segunda vem em seguida`() {
+        val entries = entriesOf(EpubFixtures.wrappedLargeSection())
+        val section1 = entries.text("OEBPS/s1.xhtml")
+        val section2 = entries.text("OEBPS/s2.xhtml")
+
+        assertEquals(2, Regex("<itemref ").findAll(entries.text("OEBPS/content.opf")).count())
+        assertEquals(2, Regex("<li>").findAll(entries.text("OEBPS/nav.xhtml")).count())
+        assertTrue(section1.encodeToByteArray().size > 512 * 1024)
+
+        val doc = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+            .newDocumentBuilder()
+            .parse(InputSource(StringReader(section1)))
+        val body = doc.getElementsByTagName("body").item(0)
+        val bodyElements = (0 until body.childNodes.length)
+            .map(body.childNodes::item)
+            .filter { it.nodeType == Node.ELEMENT_NODE }
+        assertEquals(listOf("div"), bodyElements.map { it.localName })
+        val outerDiv = bodyElements.single()
+        val outerElements = (0 until outerDiv.childNodes.length)
+            .map(outerDiv.childNodes::item)
+            .filter { it.nodeType == Node.ELEMENT_NODE }
+        assertEquals(listOf("div"), outerElements.map { it.localName })
+        val innerDiv = outerElements.single()
+        assertEquals(body.textContent.trim(), innerDiv.textContent.trim())
+        assertContains(innerDiv.textContent, "Fim da seção grande.")
+
+        assertContains(section2, "Seção 2")
+        assertEquals(16, Regex("<p>").findAll(section2).count())
     }
 }

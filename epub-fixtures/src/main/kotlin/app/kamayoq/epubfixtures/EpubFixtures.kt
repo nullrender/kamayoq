@@ -323,6 +323,23 @@ object EpubFixtures {
     }
 
     /**
+     * EPUB 3 with a large first section (> 512 KiB) whose entire text sits inside `body > div > div`
+     * so the paginator splits it into chunks whose trailing chunks are empty, followed by a regular
+     * second section.
+     */
+    fun wrappedLargeSection(): ByteArray {
+        val largeBody = "<div><div>\n<h1>Seção grande</h1>\n" +
+            paragraphs(1, MINIMUM_COMPILED_BYTES / PARAGRAPH_BYTES + 16) + "\n" +
+            """<p id="fim-grande">Fim da seção grande.</p>""" + "\n" +
+            "</div></div>"
+        val sections = listOf(
+            Section("s1.xhtml", "Seção grande", largeBody, includeHeading = false),
+            Section("s2.xhtml", "Seção 2", paragraphs(2, 16)),
+        )
+        return epub3("Seção grande embrulhada", sections, sections.map { TocItem(it.title, it.file) })
+    }
+
+    /**
      * A compiled novel as the convention splits it: a cover outside the table of contents, two volumes
      * whose title pages lead into their chapters (the first shares a screen with chapter 1, the second
      * is a section of its own), chapters as anchors and one as a whole section, and a last item that
@@ -436,7 +453,14 @@ object EpubFixtures {
         "fetch('PWNED-$case')",
     ).joinToString(" ") { "try { $it } catch (e) {}" }
 
-    private class Section(val file: String, val title: String, val body: String, val head: String = "", val bodyClass: String? = null)
+    private class Section(
+        val file: String,
+        val title: String,
+        val body: String,
+        val head: String = "",
+        val bodyClass: String? = null,
+        val includeHeading: Boolean = true,
+    )
     private class TocItem(val label: String, val href: String)
 
     private fun epub3(
@@ -525,8 +549,7 @@ object EpubFixtures {
         <?xml version="1.0" encoding="UTF-8"?>
         <html xmlns="http://www.w3.org/1999/xhtml">
         <head><title>${section.title}</title>${section.head}</head>
-        <body${section.bodyClass?.let { " class=\"$it\"" }.orEmpty()}><h1>${section.title}</h1>
-        ${section.body}
+        <body${section.bodyClass?.let { " class=\"$it\"" }.orEmpty()}>${if (section.includeHeading) "<h1>${section.title}</h1>\n" else ""}${section.body}
         </body>
         </html>
     """.flat()

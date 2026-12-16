@@ -10,6 +10,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.kamayoq.core.reader.EpubArchive
+import app.kamayoq.core.reader.ReaderFlow
 import app.kamayoq.core.reader.ReaderMessage
 import app.kamayoq.core.reader.RelocateReason
 import app.kamayoq.epubfixtures.EpubFixtures
@@ -56,7 +57,13 @@ class ReaderChunkRetentionTest {
         val console: CopyOnWriteArrayList<String>,
     )
 
-    private fun withBook(name: String, epub: ByteArray, check: (Session) -> Unit) {
+    private fun withBook(
+        name: String,
+        epub: ByteArray,
+        flow: ReaderFlow = ReaderFlow.PAGES,
+        section: Int? = null,
+        check: (Session) -> Unit,
+    ) {
         val context = instrumentation.targetContext
         val file = File(context.cacheDir, name).apply { writeBytes(epub) }
         val messages = LinkedBlockingQueue<ReaderMessage>()
@@ -66,7 +73,10 @@ class ReaderChunkRetentionTest {
                 ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
                     lateinit var session: Session
                     scenario.onActivity { activity ->
-                        val client = ReaderClient(activity.assets, ReaderBook(archive, token = "retention1", position = null))
+                        val client = ReaderClient(
+                            activity.assets,
+                            ReaderBook(archive, token = "retention1", position = null, flow = flow, section = section),
+                        )
                         val webView = WebView(activity)
                         val console = CopyOnWriteArrayList<String>()
                         activity.setContentView(webView)
@@ -346,6 +356,128 @@ class ReaderChunkRetentionTest {
             )
             assertTrue("Expected section 1 to stay mounted; chunks=${chunks.raw}", 1 in chunks.mountedSpines)
             assertSectionReleased(0, chunks, loader, "after #trimDistantViews dropped section 0")
+        }
+    }
+
+    @Test
+    fun `dado uma seção grande com pedaços finais vazios aberta em Rolar no começo da seção seguinte quando rolo perto do topo e para cima então o fim da seção grande aparece sem dividir de novo a cada rolagem`() {
+        withBook(
+            name = "wrapped-large-section-scroll.epub",
+            epub = EpubFixtures.wrappedLargeSection(),
+            flow = ReaderFlow.SCROLL,
+            section = 1,
+        ) { session ->
+            session.awaitRestored()
+            session.settle()
+
+            assertEquals(
+                "scrolled",
+                session.evaluateString("document.querySelector('foliate-view').renderer.getAttribute('flow') ?? ''"),
+            )
+            val s0Units = session.evaluate(
+                "document.querySelector('foliate-view').renderer.sections.filter(s => s.id === 'OEBPS/s1.xhtml').length",
+            ).toInt()
+            assertTrue("Expected section 0 to be split into multiple chunks, got $s0Units", s0Units >= 2)
+            assertEquals(
+                1,
+                session.evaluate("document.querySelector('foliate-view').lastLocation?.section?.current ?? -1").toInt(),
+            )
+
+            // Count every new split of section 0 while scrolling near the top of section 1.
+            // #splitSection reads book.sections[0].load and loadContent directly, whereas mounting a
+            // chunk view calls the spread copy stored in renderer.sections.
+            assertEquals(
+                "true",
+                session.evaluate(
+                    "(() => {" +
+                        "const view = document.querySelector('foliate-view');" +
+                        "const section = view.book.sections[0];" +
+                        "const originalLoad = section.load;" +
+                        "const originalContent = section.loadContent;" +
+                        "window.__splitStats = { count: 0, inFlight: 0, stabilized: 0 };" +
+                        "view.renderer.addEventListener('stabilized', () => { window.__splitStats.stabilized++ });" +
+                        "section.load = (...args) => {" +
+                        "window.__splitStats.count++;" +
+                        "window.__splitStats.inFlight++;" +
+                        "return Promise.resolve(originalLoad.apply(section, args)).finally(() => { window.__splitStats.inFlight-- });" +
+                        "};" +
+                        "section.loadContent = (...args) => {" +
+                        "window.__splitStats.inFlight++;" +
+                        "return Promise.resolve(originalContent.apply(section, args)).finally(() => { window.__splitStats.inFlight-- });" +
+                        "};" +
+                        "return true;" +
+                        "})()",
+                ),
+            )
+
+            fun scrollByAndWait(deltaPx: Int) {
+                val stabilizedBefore = session.evaluate("window.__splitStats.stabilized").toInt()
+                val countBefore = session.evaluate("window.__splitStats.count").toInt()
+                session.evaluate(
+                    "(() => {" +
+                        "const c = document.querySelector('foliate-view').renderer.shadowRoot.getElementById('container');" +
+                        "c.scrollTop = Math.max(0, c.scrollTop + ($deltaPx));" +
+                        "return c.scrollTop;" +
+                        "})()",
+                )
+                Thread.sleep(400)
+                val deadline = SystemClock.uptimeMillis() + 15_000
+                while (SystemClock.uptimeMillis() < deadline) {
+                    val inFlight = session.evaluate("window.__splitStats.inFlight").toInt()
+                    val countNow = session.evaluate("window.__splitStats.count").toInt()
+                    val stabilizedNow = session.evaluate("window.__splitStats.stabilized").toInt()
+                    if (inFlight == 0 && (countNow == countBefore || stabilizedNow > stabilizedBefore)) break
+                    Thread.sleep(100)
+                }
+            }
+
+            // Four small scroll steps near the top of section 1: when empty trailing chunks lose
+            // their non-linear state after #releaseSplit, each scroll re-splits section 0 and drops it.
+            for (delta in listOf(60, 60, -60, -60)) {
+                scrollByAndWait(delta)
+            }
+            session.settle()
+
+            val reSplits = session.evaluate("window.__splitStats.count").toInt()
+            val afterScrollChunks = session.chunkRetention()
+
+            // Scroll up from the start of section 1 into the end of section 0.
+            session.evaluate(
+                "(() => {" +
+                    "const r = document.querySelector('foliate-view').renderer;" +
+                    "const c = r.shadowRoot.getElementById('container');" +
+                    "c.scrollTop = Math.max(0, c.scrollTop - Math.round(r.size * 0.8));" +
+                    "return c.scrollTop;" +
+                    "})()",
+            )
+            session.settle()
+            val deadline = SystemClock.uptimeMillis() + 5_000
+            while (SystemClock.uptimeMillis() < deadline) {
+                if ("Fim da seção grande." in session.visibleText()) break
+                Thread.sleep(200)
+            }
+
+            val shown = session.visibleText()
+            val finalSection = session.evaluate("document.querySelector('foliate-view').lastLocation?.section?.current ?? -1").toInt()
+            val finalChunks = session.chunkRetention()
+
+            assertTrue(
+                "Expected section 0 not to re-split on every scroll near the top, got $reSplits re-splits; chunks=${afterScrollChunks.raw}",
+                reSplits <= 1,
+            )
+            assertTrue(
+                "Expected section 0 chunk 0 mounted above section 1; chunks=${afterScrollChunks.raw}",
+                0 in afterScrollChunks.mountedSpines && 0 in afterScrollChunks.mountedUnits,
+            )
+            assertTrue(
+                "Expected the end of the large section on screen after scrolling up, got: ${shown.take(200)}; reSplits=$reSplits; chunks=${finalChunks.raw}",
+                "Fim da seção grande." in shown,
+            )
+            assertEquals(
+                "Expected relocated section 0 after scrolling up; reSplits=$reSplits; chunks=${finalChunks.raw}",
+                0,
+                finalSection,
+            )
         }
     }
 }
