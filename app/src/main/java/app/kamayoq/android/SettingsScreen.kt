@@ -87,6 +87,7 @@ internal fun SettingsScreen(
     lastBackupAt: Instant? = null,
     now: Instant = Instant.now(),
     zone: ZoneId = ZoneId.systemDefault(),
+    onOpenAbout: () -> Unit = {},
 ) {
     disconnectSummary?.let { summary ->
         KavitaDisconnectDialog(

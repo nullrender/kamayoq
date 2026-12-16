@@ -453,4 +453,12 @@
     </plurals>
     <string name="settings_backup_last">Último backup: %1$s</string>
     <string name="settings_backup_none">Nenhum backup ainda</string>
+    <string name="settings_about">Sobre</string>
+    <string name="about_version">Versão</string>
+    <string name="about_source_code">Código-fonte</string>
+    <string name="about_open_in_browser">Abrir no navegador</string>
+    <string name="about_license_heading">Licença</string>
+    <string name="about_third_party_licenses">Licenças de terceiros</string>
+    <string name="about_open_license">Ler a licença completa</string>
+    <string name="about_license_load_failed">Não foi possível abrir esta licença.</string>
 </resources>

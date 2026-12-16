@@ -526,4 +526,13 @@
     </plurals>
     <string name="settings_backup_last">Last backup: %1$s</string>
     <string name="settings_backup_none">No backup yet</string>
+    <!-- About screen (slice 7, item 5): version, source code and licenses bundled in the APK. -->
+    <string name="settings_about">About</string>
+    <string name="about_version">Version</string>
+    <string name="about_source_code">Source code</string>
+    <string name="about_open_in_browser">Open in the browser</string>
+    <string name="about_license_heading">License</string>
+    <string name="about_third_party_licenses">Third-party licenses</string>
+    <string name="about_open_license">Read full license</string>
+    <string name="about_license_load_failed">Couldn\'t open this license.</string>
 </resources>

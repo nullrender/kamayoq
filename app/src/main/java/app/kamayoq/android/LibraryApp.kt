@@ -807,8 +807,8 @@ private val IGNORED_SAVER = listSaver<List<IgnoredFile>, String>(
 private fun loadRows(store: LibraryStore): List<WorkRow> =
     store.works().map { WorkRow(it, store.chapters(it.id).size, store.readingState(it.id).state, store.newChapters(it.id).size) }
 
-/** The installed version, such as `0.1.0-r102`, written in the backup. */
-private fun appVersion(context: Context): String {
+/** The installed version, such as `0.1.0-r102`, shown in About and written in the backup. */
+internal fun appVersion(context: Context): String {
     val manager = context.packageManager
     val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         manager.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
