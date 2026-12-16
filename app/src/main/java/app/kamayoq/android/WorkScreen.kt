@@ -80,6 +80,7 @@ import app.kamayoq.core.progress.ReadingPosition
 import app.kamayoq.core.progress.ReadingState
 import app.kamayoq.core.progress.StripPosition
 import app.kamayoq.core.progress.TextPosition
+import app.kamayoq.data.AutomaticChange
 import app.kamayoq.data.EditionOffer
 import app.kamayoq.data.LibraryStore
 import app.kamayoq.data.StoredAlternative
@@ -122,6 +123,7 @@ internal fun WorkScreen(
     onNoticed: () -> Unit,
     onOpenChapter: (String) -> Unit,
     onBack: () -> Unit,
+    waitForSaves: suspend () -> Unit = {},
 ) {
     var work by remember(workId) { mutableStateOf<StoredWork?>(null) }
     var workConnected by remember(workId) { mutableStateOf(false) }
@@ -177,25 +179,30 @@ internal fun WorkScreen(
             }
         }
     }
-    fun undoAutomatic() {
+    fun undoAutomatic(only: AutomaticChange? = null) {
         scope.launch {
-            withContext(Dispatchers.IO) { store.undoAutomatic(workId) }
+            withContext(Dispatchers.IO) { store.undoAutomatic(workId, only) }
             stateVersion++
         }
     }
     LaunchedEffect(workId, stateVersion, progressVersion) {
+        readingState = withContext(Dispatchers.IO) { store.readingState(workId) }
+    }
+    LaunchedEffect(workId, readingSince) {
+        val since = readingSince ?: return@LaunchedEffect
+        waitForSaves()
         val loaded = withContext(Dispatchers.IO) { store.readingState(workId) }
         readingState = loaded
         // A change the app made while the reader was open is told once, as the reader closes; the
-        // line below stays for the way back after the notice goes.
+        // line below stays for the way back after the notice goes. Consumed whether or not reading
+        // moved the state, so a marking done afterwards never triggers a second notice.
+        onNoticed()
         val change = loaded.automatic
-        val since = readingSince
-        if (change != null && since != null && change.at.toEpochMilli() >= since) {
-            onNoticed()
+        if (change != null && change.at.toEpochMilli() >= since) {
             scope.launch {
                 val message = resources.getString(R.string.state_auto_notice, resources.getString(stateName(loaded.state)))
                 val answer = notices.showUndoNotice(message, resources.getString(R.string.undo))
-                if (answer == SnackbarResult.ActionPerformed) undoAutomatic()
+                if (answer == SnackbarResult.ActionPerformed) undoAutomatic(change)
             }
         }
     }

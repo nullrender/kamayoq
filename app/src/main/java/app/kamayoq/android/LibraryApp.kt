@@ -431,7 +431,7 @@ fun LibraryApp(
                 val message = homeResources.getString(R.string.state_auto_notice, homeResources.getString(stateName(loaded.state)))
                 val answer = homeNotices.showUndoNotice(message, homeResources.getString(R.string.undo))
                 if (answer == SnackbarResult.ActionPerformed) {
-                    withContext(Dispatchers.IO) { store.undoAutomatic(work) }
+                    withContext(Dispatchers.IO) { store.undoAutomatic(work, change) }
                     progressVersion++
                     show(withContext(Dispatchers.IO) { readRows() })
                 }
@@ -513,6 +513,7 @@ fun LibraryApp(
                     readingChapterId = it
                 },
                 onBack = { openWorkId = null },
+                waitForSaves = { opening.turns.waitForSaves() },
             )
         }
         showIgnored -> {

@@ -160,11 +160,18 @@ data class EditionOffer(val path: String, val lastRead: String?)
 data class AutomaticChange(val from: ReadingState?, val at: Instant)
 
 /**
- * What a marking by hand changed, to undo it: each chapter's read mark as it was, and the moment of
- * the marking, which names the change of state it made by itself, if it made one. [changed] counts
- * the chapters whose mark the marking changed, for the notice.
+ * What a marking by hand changed, to undo it: each chapter's read mark as it was, the moment of
+ * the marking, how many chapters changed (for the notice), each changed chapter's mark as the
+ * marking wrote it, and the change of state it made by itself, if it made one.
  */
-data class MarkChange(val workId: String, val marksBefore: Map<String, ReadMark?>, val at: Instant, val changed: Int)
+data class MarkChange(
+    val workId: String,
+    val marksBefore: Map<String, ReadMark?>,
+    val at: Instant,
+    val changed: Int,
+    val marksAfter: Map<String, ReadMark?> = emptyMap(),
+    val automaticChange: AutomaticChange? = null,
+)
 
 /**
  * A work's reading state, null for none, and the change the app made by itself, kept until the
@@ -1222,9 +1229,11 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
         val before = chapterIds.associateWith { progress(it).readMark }
         // Repeating a mark that exists is not an event (contract, section 5).
         val marked = chapterIds.filter { before[it] == null }
-        marked.forEach { writeProgress(it, progress(it).copy(readMark = ReadMark(at, ReadMarkSource.PERSON))) }
-        if (marked.isNotEmpty()) moveStateByMarking(workId, marked, at)
-        MarkChange(workId, before, at, marked.size)
+        // Truncated to milliseconds, as the database keeps it: undoMarks compares against what is stored.
+        val written = ReadMark(Instant.ofEpochMilli(at.toEpochMilli()), ReadMarkSource.PERSON)
+        marked.forEach { writeProgress(it, progress(it).copy(readMark = written)) }
+        val automatic = if (marked.isNotEmpty()) moveStateByMarking(workId, marked, at) else null
+        MarkChange(workId, before, at, marked.size, marked.associateWith { written }, automatic)
     }
 
     /** The person takes the read mark off [chapterIds]; the position and the state stay. */
@@ -1232,22 +1241,29 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
         val before = chapterIds.associateWith { progress(it).readMark }
         val unmarked = chapterIds.filter { before[it] != null }
         unmarked.forEach { writeProgress(it, progress(it).copy(readMark = null)) }
-        MarkChange(workId, before, at, unmarked.size)
+        MarkChange(workId, before, at, unmarked.size, unmarked.associateWith<String, ReadMark?> { null }, automaticChange = null)
     }
 
-    /** Puts back the marks [change] found, and the state its marking changed by itself. */
+    /**
+     * Puts back each chapter whose current mark is still the one [change] wrote, and the state its
+     * marking changed by itself if that is still the current automatic change.
+     */
     fun undoMarks(change: MarkChange) = database.transaction {
-        change.marksBefore.forEach { (chapterId, mark) -> writeProgress(chapterId, progress(chapterId).copy(readMark = mark)) }
-        // Only the change this marking made: a later one is the reading's, and stays. Compared in
-        // milliseconds, as the database keeps it: the phone's clock gives more digits.
-        if (readingState(change.workId).automatic?.at?.toEpochMilli() == change.at.toEpochMilli()) undoAutomatic(change.workId)
+        change.marksAfter.forEach { (chapterId, written) ->
+            val current = progress(chapterId)
+            if (current.readMark == written) {
+                writeProgress(chapterId, current.copy(readMark = change.marksBefore[chapterId]))
+            }
+        }
+        change.automaticChange?.let { undoAutomatic(change.workId, it) }
     }
 
     /**
      * A marking by hand counts for "finish" and for "start", never for "resume": marking on this
-     * device is not reading on (contract, section 5).
+     * device is not reading on (contract, section 5). Returns the automatic change written, or null
+     * when the state stayed as it was.
      */
-    private fun moveStateByMarking(workId: String, marked: List<String>, at: Instant) {
+    private fun moveStateByMarking(workId: String, marked: List<String>, at: Instant): AutomaticChange? {
         val row = database.readingStateQueries.stateOfWork(workId).executeAsOneOrNull()
         val state = row?.state?.let(ReadingState::valueOf)
         val type = WorkType.valueOf(database.readingStateQueries.workOfChapter(marked.first()).executeAsOne().type)
@@ -1256,11 +1272,13 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
         val everyRead = finishedLast && chapters.all { progress(it.id).readMark != null }
         val next = ReadingStates.afterFinishing(state, type, details(workId).publication, finishedLast, everyRead)
             ?: ReadingState.READING.takeIf { state == null || state == ReadingState.WANT_TO_READ }
-            ?: return
+            ?: return null
         val mark = markNow(workId)
+        val changedAt = at.toEpochMilli()
         database.readingStateQueries.save(
-            workId, next.name, 1L, state?.name, at.toEpochMilli(), mark?.chapterId, mark?.fraction?.value?.toLong(),
+            workId, next.name, 1L, state?.name, changedAt, mark?.chapterId, mark?.fraction?.value?.toLong(),
         )
+        return AutomaticChange(from = state, at = Instant.ofEpochMilli(changedAt))
     }
 
     fun readingState(workId: String): StoredReadingState =
@@ -1284,9 +1302,17 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
         database.readingStateQueries.save(workId, state?.name, 0L, null, null, mark?.chapterId, mark?.fraction?.value?.toLong())
     }
 
-    /** Goes back to the state before the change the app made by itself; nothing happens without one. */
+    /**
+     * Goes back to the state before the change the app made by itself; nothing happens without one.
+     * When [only] is given, undoes only if the current automatic change is still that exact one, so
+     * an older notice never reverts a newer state.
+     */
     fun undoAutomatic(workId: String, only: AutomaticChange? = null) = database.transaction {
         val change = readingState(workId).automatic ?: return@transaction
+        // Compared in milliseconds, as the database keeps it: the phone's clock gives more digits.
+        if (only != null && (change.from != only.from || change.at.toEpochMilli() != only.at.toEpochMilli())) {
+            return@transaction
+        }
         val mark = markNow(workId)
         database.readingStateQueries.save(workId, change.from?.name, 0L, null, null, mark?.chapterId, mark?.fraction?.value?.toLong())
     }
