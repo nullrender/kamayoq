@@ -37,7 +37,7 @@ object ContinueTargets {
     }
 
     // The end-of-chapter block of an image chapter, or the end of a book's text.
-    private fun atEnd(position: ReadingPosition): Boolean = when (position) {
+    internal fun atEnd(position: ReadingPosition): Boolean = when (position) {
         is StripPosition -> position.page >= position.totalPages
         is TextPosition -> position.fraction.value >= BasisPoints.END
     }

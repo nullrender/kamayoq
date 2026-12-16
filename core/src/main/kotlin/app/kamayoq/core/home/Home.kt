@@ -85,19 +85,31 @@ object Home {
      * The works of Continue reading, the one touched last first: in Reading and read, or in Reading by
      * read marks alone with nothing opened; or begun with no state or in Want to read, before the
      * state rules put them in Reading (his decisions of 22/11/2026, the second option B of
-     * docs/research/reading-state-triggers.md in kamayoq-notes). On hold, Dropped and Completed stay out.
+     * docs/research/reading-state-triggers.md in kamayoq-notes). On hold, Dropped, Completed and
+     * caught-up works stay out.
      */
     fun continueReading(works: List<ReadingWork>): List<String> =
         works.filter { work ->
-            when (work.state) {
+            val eligible = when (work.state) {
                 ReadingState.READING -> lastTouched(work) != null
                 null, ReadingState.WANT_TO_READ -> work.lastReadAt != null
                 ReadingState.ON_HOLD, ReadingState.DROPPED, ReadingState.COMPLETED -> false
             }
+            eligible && !isCaughtUp(work)
         }
             .sortedByDescending { lastTouched(it) }
             .take(CONTINUE_SHOWN)
             .map { it.workId }
+
+    // Conservative: in doubt the work stays in Continue reading. A one-page chapter read straight to
+    // the end block records a complete read without saving an intermediate position.
+    private fun isCaughtUp(work: ReadingWork): Boolean {
+        if (work.lastReadAt == null) return false
+        val last = work.chapters.lastOrNull() ?: return false
+        if (work.resumeId != last.id || !work.chapters.all { it.progress.readMark != null }) return false
+        val position = last.progress.position
+        return if (position != null) ContinueTargets.atEnd(position) else last.progress.completeReads > 0
+    }
 
     /** The works of Added, the newest first, each until its page is opened. */
     fun added(works: List<AddedWork>): List<String> =

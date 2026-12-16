@@ -57,10 +57,14 @@ fun LibraryStore.home(): HomeContent = atOneMoment {
     val visits = works.associate { it.id to lastVisit(it.id) }
     val lastRead = works.associate { work -> work.id to chapters.getValue(work.id).mapNotNull { progress.getValue(it.id).position?.at }.maxOrNull() }
     val lastMarked = works.associate { work -> work.id to chapters.getValue(work.id).mapNotNull { progress.getValue(it.id).readMark?.at }.maxOrNull() }
-    val continueReading = Home.continueReading(works.map { ReadingWork(it.id, states[it.id], lastRead[it.id], lastMarked[it.id]) }).mapNotNull { id ->
+    val readings = works.associate { work -> work.id to chapters.getValue(work.id).map { ChapterReading(it.id, progress.getValue(it.id)) } }
+    val resumes = works.associate { it.id to resumeChapter(it.id)?.takeIf { chapter -> chapter.present } }
+    val continueReading = Home.continueReading(
+        works.map { ReadingWork(it.id, states[it.id], lastRead[it.id], lastMarked[it.id], readings.getValue(it.id), resumes[it.id]?.id) },
+    ).mapNotNull { id ->
         val list = chapters.getValue(id)
-        val resume = resumeChapter(id)?.takeIf { it.present }
-        val target = ContinueTargets.of(list.map { ChapterReading(it.id, progress.getValue(it.id)) }, resume?.id) ?: return@mapNotNull null
+        val resume = resumes[id]
+        val target = ContinueTargets.of(readings.getValue(id), resume?.id) ?: return@mapNotNull null
         ContinueItem(
             work = byId.getValue(id),
             target = list.first { it.id == target.chapterId },
