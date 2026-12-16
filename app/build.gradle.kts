@@ -126,6 +126,33 @@ val copyReaderLibrary = tasks.register<CopyReaderLibrary>("copyReaderLibrary") {
     assets.set(layout.buildDirectory.dir("generated/reader-library"))
 }
 
+// The app's own GPLv3 license reaches the APK under licenses/ from the repository root, without
+// keeping a second copy in git.
+abstract class CopyAppLicense : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val license: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val assets: DirectoryProperty
+
+    @get:Inject
+    abstract val files: FileSystemOperations
+
+    @TaskAction
+    fun copy() {
+        files.sync {
+            from(license) { rename("LICENSE", "gpl-3.0.txt") }
+            into(assets.dir("licenses"))
+        }
+    }
+}
+
+val copyAppLicense = tasks.register<CopyAppLicense>("copyAppLicense") {
+    license.set(rootProject.layout.projectDirectory.file("LICENSE"))
+    assets.set(layout.buildDirectory.dir("generated/app-license"))
+}
+
 dependencies {
     implementation(project(":core"))
     implementation(project(":data"))
@@ -167,6 +194,7 @@ dependencies {
 androidComponents {
     onVariants { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(copyReaderLibrary, CopyReaderLibrary::assets)
+        variant.sources.assets?.addGeneratedSourceDirectory(copyAppLicense, CopyAppLicense::assets)
     }
     onVariants(selector().withBuildType("debug")) { variant ->
         variant.outputs.forEach { output ->

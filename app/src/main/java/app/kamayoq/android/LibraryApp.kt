@@ -145,6 +145,7 @@ fun LibraryApp(
     var openWorkId by rememberSaveable { mutableStateOf<String?>(null) }
     var showIgnored by rememberSaveable { mutableStateOf(false) }
     var showKavita by rememberSaveable { mutableStateOf(false) }
+    var showAbout by rememberSaveable { mutableStateOf(false) }
     var collapsed by rememberSaveable(stateSaver = COLLAPSED_SAVER) { mutableStateOf(emptySet<WorkType>()) }
     // Kept above the screens, so a work opened from the results comes back to them.
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -583,6 +584,14 @@ fun LibraryApp(
             BackHandler { showIgnored = false }
             IgnoredScreen(ignored, onBack = { showIgnored = false })
         }
+        showAbout -> {
+            BackHandler { showAbout = false }
+            val version = remember(context) { appVersion(context) }
+            AboutScreen(
+                versionName = version,
+                onBack = { showAbout = false },
+            )
+        }
         showKavita -> {
             val closeKavita: () -> Unit = {
                 kavita.keyDraft.value = ""
@@ -716,6 +725,7 @@ fun LibraryApp(
                             kavitaLastSyncAt = kavitaLastSyncAt,
                             kavitaKeptWorks = kavitaKeptWorks,
                             lastBackupAt = folderBackupAt,
+                            onOpenAbout = { showAbout = true },
                         )
                         AppTab.LIBRARY -> LibraryScreen(
                             rows = rows,
