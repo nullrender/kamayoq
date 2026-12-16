@@ -11,8 +11,16 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import app.kamayoq.core.kavita.ImportedChapter
+import app.kamayoq.core.kavita.ImportedWork
+import app.kamayoq.core.library.ChapterFormat
 import app.kamayoq.core.library.FileStamp
 import app.kamayoq.core.library.FolderConvention
+import app.kamayoq.core.library.Publication
+import app.kamayoq.core.library.PublicationStatus
+import app.kamayoq.core.library.UnitKind
+import app.kamayoq.core.library.WorkDetails
+import app.kamayoq.core.library.WorkType
 import app.kamayoq.core.progress.ChapterProgress
 import app.kamayoq.core.progress.ReadMark
 import app.kamayoq.core.progress.ReadMarkSource
@@ -327,5 +335,66 @@ class HomeContinueTest {
         compose.onNode(hasContentDescription(app.getString(R.string.home_mark_read, "Cap. 2"))).performClick()
 
         assertUndoNoticeStays(app.resources.getQuantityString(R.plurals.marked_read, 1, 1))
+    }
+
+    @Test
+    fun `dado o aviso de Lendo no Início, quando vou à Obra e leio o último capítulo de uma série concluída do Kavita e volto para tocar Desfazer no aviso antigo, então a obra fica em Lido`() {
+        val chapters = listOf(1, 2).map {
+            ImportedChapter("9$it", "Cap. $it", UnitKind.CHAPTER, it.toDouble(), ChapterFormat.ARCHIVE, "20|100", 20, "Cap. $it.cbz", 7)
+        }
+        app.store.importKavita(
+            "server-1",
+            listOf(
+                ImportedWork(
+                    "12",
+                    "Gantz",
+                    WorkType.COMICS,
+                    null,
+                    2,
+                    chapters,
+                    WorkDetails(emptyList(), "", emptyList(), Publication(PublicationStatus.COMPLETED, 0)),
+                ),
+            ),
+            at = Instant.now().minus(Duration.ofDays(30)),
+        )
+        val (cap1, cap2) = app.store.chapters(workId("Gantz"))
+        val before = Instant.now().minus(Duration.ofMinutes(130))
+        app.store.saveProgress(cap1.id, ChapterProgress(null, StripPosition(5, 20, before, "test-device"), 0))
+        val emptyFolder = FolderInMemory(app, emptyList())
+        compose.setContent { LibraryApp(app.store, emptyFolder, app.opening, app.backups, app.kavita, app.kavitaSync, "test-device", app.restores) }
+        waitFor(continueCap1)
+
+        // Read Cap. 1 to its end from Home so the work moves to Reading by itself and Home shows Undo.
+        compose.onNode(hasText(continueCap1) and hasClickAction()).performClick()
+        compose.waitForIdle()
+        val readFirstAt = Instant.now()
+        app.store.saveProgress(cap1.id, ChapterProgress(ReadMark(readFirstAt, ReadMarkSource.READ_TO_END), StripPosition(20, 20, readFirstAt, "test-device"), 1))
+        pressBack()
+        waitFor(autoNotice(ReadingState.READING))
+
+        // Without touching the notice, open the Work page and finish the last chapter so it moves to Completed by itself.
+        compose.onNodeWithText("Gantz").performClick()
+        val continueCap2OnWork = app.getString(R.string.continue_reading, "Cap. 2")
+        waitFor(continueCap2OnWork)
+        compose.onNodeWithText(continueCap2OnWork).performClick()
+        compose.waitForIdle()
+        // Strictly later in milliseconds so the second automatic change is distinct from the first.
+        val readLastAt = maxOf(Instant.now(), readFirstAt.plusMillis(10))
+        app.store.saveProgress(cap2.id, ChapterProgress(ReadMark(readLastAt, ReadMarkSource.READ_TO_END), StripPosition(20, 20, readLastAt, "test-device"), 1))
+        pressBack()
+        waitFor(autoNotice(ReadingState.COMPLETED))
+        val completed = stateOf("Gantz")
+        assertEquals(ReadingState.COMPLETED, completed.state)
+
+        // Back on Home, the old Reading notice is still waiting; its Undo must not revert Completed.
+        pressBack()
+        waitFor(autoNotice(ReadingState.READING))
+        compose.onNode(hasText(app.getString(R.string.undo)) and hasClickAction()).performClick()
+        compose.waitUntil(10_000) { count(autoNotice(ReadingState.READING)) == 0 }
+
+        // Undo writes off the main thread; wait briefly so a wrong revert lands before the check.
+        runCatching { compose.waitUntil(2_000) { stateOf("Gantz") != completed } }
+        assertEquals(ReadingState.COMPLETED, stateOf("Gantz").state)
+        assertEquals(completed, stateOf("Gantz"))
     }
 }

@@ -30,6 +30,7 @@ import app.kamayoq.core.progress.StripPosition
 import java.time.Instant
 import app.kamayoq.data.StoredReadingState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -360,5 +361,41 @@ class WorkStateTest {
         val second = app.getString(R.string.state_changed, name(ReadingState.WANT_TO_READ))
         compose.onNode(hasText(second)).assertIsDisplayed()
         assertEquals(0, compose.onAllNodes(hasText(first)).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `dado Sakamoto Days sem estado após abrir e fechar o Cap 1 sem chegar ao fim, quando marco o Cap 1 lido, então aparece um aviso cujo Desfazer volta o capítulo a não lido e a obra a sem estado`() {
+        openWork("Sakamoto Days")
+        val cap1 = app.store.chapters(workId("Sakamoto Days")).single().id
+        // Opening and closing the reader without reaching the end leaves the reading window open.
+        compose.onNode(hasText("Cap. 1")).performClick()
+        compose.waitForIdle()
+        pressBack()
+        waitFor(app.getString(R.string.back))
+        waitFor("Cap. 1")
+
+        markAllReadFromMenu()
+        // Wait for the screen to load the automatic state change, then let any second notice settle.
+        waitFor(app.getString(R.string.state_changed_by_itself, name(ReadingState.READING)))
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.mainClock.advanceTimeBy(1_000L)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        compose.waitForIdle()
+
+        val markedNotice = app.resources.getQuantityString(R.plurals.marked_read, 1, 1)
+        val autoNotice = app.getString(R.string.state_auto_notice, name(ReadingState.READING))
+        compose.onNode(hasText(markedNotice)).assertIsDisplayed()
+        assertEquals(0, compose.onAllNodes(hasText(autoNotice)).fetchSemanticsNodes().size)
+
+        tap(app.getString(R.string.undo))
+
+        waitFor(name(null))
+        waitUntilGone(app.getString(R.string.chapter_read))
+        assertEquals(StoredReadingState.NONE, stateOf("Sakamoto Days"))
+        assertNull(app.store.progress(cap1).readMark)
     }
 }

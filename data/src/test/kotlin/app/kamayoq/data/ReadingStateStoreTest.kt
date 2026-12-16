@@ -220,4 +220,134 @@ class ReadingStateStoreTest {
         assertEquals(StoredReadingState(ReadingState.WANT_TO_READ, null), store.readingState(work))
         assertNull(store.readingState(work).automatic)
     }
+
+    private fun finishedAt(whenAt: Instant) = ChapterProgress(
+        readMark = ReadMark(whenAt, ReadMarkSource.READ_TO_END),
+        position = StripPosition(40, 40, whenAt, "phone-a"),
+        completeReads = 1,
+    )
+
+    @Test
+    fun `dado duas mudanças automáticas para Lendo em momentos diferentes, quando desfaço passando a primeira, então a segunda continua, e passando a segunda ela desfaz`() {
+        val store = open()
+        store.import("Comics/Sakamoto Days/Cap. 001.cbz", "Comics/Sakamoto Days/Cap. 002.cbz")
+        val work = store.work("Sakamoto Days")
+        val (cap1, cap2) = store.chapters(work).map { it.id }
+        store.saveProgress(cap1, finishedAt(at))
+        val first = checkNotNull(store.readingState(work).automatic)
+        store.setReadingState(work, null)
+        val later = at.plusSeconds(60)
+        store.saveProgress(cap2, finishedAt(later))
+        val second = checkNotNull(store.readingState(work).automatic)
+
+        store.undoAutomatic(work, first)
+
+        assertEquals(StoredReadingState(ReadingState.READING, second), store.readingState(work))
+
+        store.undoAutomatic(work, second)
+
+        assertEquals(StoredReadingState.NONE, store.readingState(work))
+    }
+
+    @Test
+    fun `dado uma mudança automática vinda de Em pausa no mesmo instante de uma mudança anterior, quando desfaço passando a anterior, então o estado continua`() {
+        val store = open()
+        store.import("Comics/Sakamoto Days/Cap. 001.cbz", "Comics/Sakamoto Days/Cap. 002.cbz")
+        val work = store.work("Sakamoto Days")
+        val (cap1, cap2) = store.chapters(work).map { it.id }
+        store.saveProgress(cap1, finishedAt(at))
+        val first = checkNotNull(store.readingState(work).automatic)
+        store.setReadingState(work, ReadingState.ON_HOLD)
+        store.saveProgress(cap2, finishedAt(at))
+        val second = checkNotNull(store.readingState(work).automatic)
+
+        store.undoAutomatic(work, first)
+
+        assertEquals(StoredReadingState(ReadingState.READING, second), store.readingState(work))
+    }
+
+    @Test
+    fun `dado dois capítulos marcados como lidos, quando um é lido de novo depois e desfaço a marcação, então só o outro volta a não lido`() {
+        val store = open()
+        store.import("Comics/Sakamoto Days/Cap. 001.cbz", "Comics/Sakamoto Days/Cap. 002.cbz")
+        val work = store.work("Sakamoto Days")
+        val (cap1, cap2) = store.chapters(work).map { it.id }
+        val change = store.markRead(work, listOf(cap1, cap2), at)
+        val later = at.plusSeconds(60)
+        val reread = ReadMark(later, ReadMarkSource.READ_TO_END)
+        store.saveProgress(cap1, ChapterProgress(reread, StripPosition(40, 40, later, "phone-a"), 1))
+
+        store.undoMarks(change)
+
+        assertEquals(reread, store.progress(cap1).readMark)
+        assertNull(store.progress(cap2).readMark)
+    }
+
+    @Test
+    fun `dado um capítulo já lido e outro não lido marcados juntos, quando o já lido é desmarcado depois e desfaço a marcação, então o já lido continua não lido`() {
+        val store = open()
+        store.import("Comics/Sakamoto Days/Cap. 001.cbz", "Comics/Sakamoto Days/Cap. 002.cbz")
+        val work = store.work("Sakamoto Days")
+        val (cap1, cap2) = store.chapters(work).map { it.id }
+        store.saveProgress(cap1, finishedAt(at.minusSeconds(60)))
+        val change = store.markRead(work, listOf(cap1, cap2), at)
+        store.markUnread(work, listOf(cap1), at.plusSeconds(60))
+
+        store.undoMarks(change)
+
+        assertNull(store.progress(cap1).readMark)
+        assertNull(store.progress(cap2).readMark)
+    }
+
+    @Test
+    fun `dado dois capítulos desmarcados, quando um é lido até o fim depois e desfaço a desmarcação, então só o outro volta a lido`() {
+        val store = open()
+        store.import("Comics/Sakamoto Days/Cap. 001.cbz", "Comics/Sakamoto Days/Cap. 002.cbz")
+        val work = store.work("Sakamoto Days")
+        val (cap1, cap2) = store.chapters(work).map { it.id }
+        val earlier = at.minusSeconds(60)
+        val oldMark = ReadMark(earlier, ReadMarkSource.READ_TO_END)
+        store.saveProgress(cap1, finishedAt(earlier))
+        store.saveProgress(cap2, finishedAt(earlier))
+        val change = store.markUnread(work, listOf(cap1, cap2), at)
+        val later = at.plusSeconds(60)
+        val newMark = ReadMark(later, ReadMarkSource.READ_TO_END)
+        store.saveProgress(cap1, finishedAt(later))
+
+        store.undoMarks(change)
+
+        assertEquals(newMark, store.progress(cap1).readMark)
+        assertEquals(oldMark, store.progress(cap2).readMark)
+    }
+
+    @Test
+    fun `dado uma marcação que mudou a obra para Lendo, quando outra mudança automática acontece no mesmo instante vinda de Em pausa e desfaço a marcação, então o estado continua`() {
+        val store = open()
+        store.import("Comics/Sakamoto Days/Cap. 001.cbz", "Comics/Sakamoto Days/Cap. 002.cbz")
+        val work = store.work("Sakamoto Days")
+        val (cap1, cap2) = store.chapters(work).map { it.id }
+        val change = store.markRead(work, listOf(cap1), at)
+        store.setReadingState(work, ReadingState.ON_HOLD)
+        store.saveProgress(cap2, finishedAt(at))
+
+        store.undoMarks(change)
+
+        assertNull(store.progress(cap1).readMark)
+        assertEquals(StoredReadingState(ReadingState.READING, AutomaticChange(ReadingState.ON_HOLD, at)), store.readingState(work))
+    }
+
+    @Test
+    fun `dado uma obra que mudou sozinha para Lendo, quando desmarco um capítulo no mesmo instante e desfaço a desmarcação, então o estado automático continua`() {
+        val store = open()
+        store.import("Comics/Sakamoto Days/Cap. 001.cbz")
+        val work = store.work("Sakamoto Days")
+        val cap1 = store.chapterOf("Sakamoto Days")
+        store.saveProgress(cap1, finishedAt(at))
+        val change = store.markUnread(work, listOf(cap1), at)
+
+        store.undoMarks(change)
+
+        assertEquals(ReadMark(at, ReadMarkSource.READ_TO_END), store.progress(cap1).readMark)
+        assertEquals(StoredReadingState(ReadingState.READING, AutomaticChange(from = null, at = at)), store.readingState(work))
+    }
 }

@@ -1285,7 +1285,7 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
     }
 
     /** Goes back to the state before the change the app made by itself; nothing happens without one. */
-    fun undoAutomatic(workId: String) = database.transaction {
+    fun undoAutomatic(workId: String, only: AutomaticChange? = null) = database.transaction {
         val change = readingState(workId).automatic ?: return@transaction
         val mark = markNow(workId)
         database.readingStateQueries.save(workId, change.from?.name, 0L, null, null, mark?.chapterId, mark?.fraction?.value?.toLong())
