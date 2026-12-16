@@ -5168,13 +5168,24 @@ export class Paginator extends HTMLElement {
     #inSection(detail) {
         const unitIndex = detail.index
         const { spine, chunk, count } = this.#units[unitIndex] ?? {}
-        if (count > 1) {
+        const toSection = fraction => {
+            if (!(count > 1)) return fraction
             const split = this.#splits.get(spine)
-            detail.fraction = split ? split.fraction(chunk, detail.fraction ?? 0)
-                : (chunk + (detail.fraction ?? 0)) / count
+            return split ? split.fraction(chunk, fraction)
+                : (chunk + fraction) / count
+        }
+        if (count > 1) {
+            detail.fraction = toSection(detail.fraction ?? 0)
             if (detail.size != null) detail.size /= count
         }
         if (detail.scrolled) {
+            const { visibleEnd, viewSize } = detail.scrolled
+            // Map the trailing edge through the same chunk weights as detail.fraction
+            // so unequal or trailing-empty chunks do not distort scrolled progress.
+            if (Number.isFinite(visibleEnd) && Number.isFinite(viewSize) && viewSize > 0) {
+                const endInView = Math.max(0, Math.min(1, visibleEnd / viewSize))
+                detail.scrolled.endSectionFraction = toSection(endInView)
+            }
             detail.scrolled.chunks = count ?? 1
             detail.scrolled.lastChunk = !this.#continuesSection(unitIndex)
         }

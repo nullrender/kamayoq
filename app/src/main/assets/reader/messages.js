@@ -77,10 +77,13 @@ const SCROLL_END_TOLERANCE_PX = 2
 // In Scroll, foliate-js reports only the viewport's leading edge, so a scrolled section stops below
 // 1 at the bottom while Paginated measures the trailing edge of the visible page. Derive the
 // trailing-edge book fraction from the relocated view's geometry, closing the section at 1 only at
-// the end of its last chunk.
+// the end of its last chunk. When the paginator supplies endSectionFraction (weighted by
+// split.fraction()), use it clamped to [sectionFraction, 1] so unequal or trailing-empty chunks
+// neither overshoot nor step backwards.
 export const scrolledFraction = ({
     fraction,
     sectionFraction,
+    endSectionFraction,
     sectionStart,
     sectionEnd,
     visibleStart,
@@ -90,19 +93,23 @@ export const scrolledFraction = ({
     lastChunk = true,
 } = {}) => {
     const valid = [sectionFraction, sectionStart, sectionEnd, visibleStart, visibleEnd, viewSize, chunks].every(Number.isFinite)
+        && (endSectionFraction === undefined || Number.isFinite(endSectionFraction))
         && viewSize > 0
         && chunks >= 1
         && sectionEnd >= sectionStart
     if (!valid) return bounded(fraction)
     const atViewEnd = viewSize - visibleEnd <= SCROLL_END_TOLERANCE_PX
+    const startInSection = Math.min(1, Math.max(0, sectionFraction))
     let endInSection
     if (atViewEnd && lastChunk) {
         endInSection = 1
+    } else if (endSectionFraction !== undefined) {
+        endInSection = Math.min(1, Math.max(startInSection, endSectionFraction))
     } else {
         const start = Math.max(0, Math.min(viewSize, visibleStart))
         const end = Math.max(start, Math.min(viewSize, visibleEnd))
         const visibleInSection = ((end - start) / viewSize) / chunks
-        endInSection = Math.min(1, Math.max(0, sectionFraction) + visibleInSection)
+        endInSection = Math.min(1, startInSection + visibleInSection)
     }
     return bounded(sectionStart + endInSection * (sectionEnd - sectionStart))
 }
