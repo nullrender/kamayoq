@@ -100,8 +100,8 @@ object ReadingStates {
         type: WorkType,
         publication: Publication,
         isLast: Boolean,
-        everyOtherRead: Boolean = true,
-    ): Boolean = isLast && state != ReadingState.COMPLETED &&
+        everyOtherRead: Boolean,
+    ): Boolean = isLast && everyOtherRead && state != ReadingState.COMPLETED &&
         (type == WorkType.BOOKS || publication.status == null || publication.status == PublicationStatus.CANCELLED)
 
     // A book is one long reading unit: a chapter's end would come too late, so it counts how far in.

@@ -103,6 +103,7 @@ private sealed interface Opening {
         val hintSeen: Boolean,
         val publication: Publication,
         val readingState: ReadingState?,
+        val everyOtherRead: Boolean,
     ) : Opening
 
     /** A compiled novel: one file read across its chapters; [next] is the chapter after the file. */
@@ -121,6 +122,7 @@ private sealed interface Opening {
         val hintSeen: Boolean,
         val publication: Publication,
         val readingState: ReadingState?,
+        val everyOutsideRead: Boolean,
     ) : Opening
 
     /** In a book, [sections] says the pages are sections. */
@@ -149,6 +151,7 @@ private sealed interface Opening {
         val type: WorkType,
         val publication: Publication,
         val readingState: ReadingState?,
+        val everyOtherRead: Boolean,
     ) : Opening
 }
 
@@ -376,7 +379,11 @@ fun ReaderHost(
             val novel = current.type == WorkType.NOVELS
             val at = current.order.indexOf(current.text.chapterId)
             val previous = current.order.getOrNull(at - 1).takeIf { novel }
-            val offerMark = ReadingStates.offerMarkCompleted(readingState, current.type, current.publication, isLast = current.next == null)
+            val offerMark = ReadingStates.offerMarkCompleted(
+                readingState, current.type, current.publication,
+                isLast = current.next == null,
+                everyOtherRead = current.everyOtherRead,
+            )
             TextReader(
                 current.text.archive, current.title, reading, onSave = save, onBack = onBack, type = current.type, end = end,
                 chapter = ChapterPlace(at + 1, current.order.size).takeIf { novel && at >= 0 },
@@ -406,18 +413,25 @@ fun ReaderHost(
                     counted = countedNow.map(ids::indexOf).filter { it >= 0 }.toSet(),
                 )
             }
+            // Earlier chapters of the same split file can be finished during this opening without reloading it.
+            var everyInFileRead by remember(current) { mutableStateOf(everyEarlierInFileRead(reading, ids.size)) }
             val save = remember(current) { splitSaving(store, opening.turns, current.round, ids) }
             val session = remember(current) {
                 SplitText(reading, current.split.chapters) { saves ->
                     readingNow = ids[saves.last().chapter]
                     readFromNow = ids[reading.readingFrom]
                     countedNow = ArrayList(reading.countedChapters.map(ids::get))
+                    everyInFileRead = everyEarlierInFileRead(reading, ids.size)
                     save(saves)
                 }
             }
             val end = TextEnd.Chapter(current.next?.name) { current.next?.let { onOpenChapter(it.id) } }
             val before = current.order.getOrNull(current.order.indexOf(ids.first()) - 1)
-            val offerMark = ReadingStates.offerMarkCompleted(readingState, current.type, current.publication, isLast = current.next == null)
+            val offerMark = ReadingStates.offerMarkCompleted(
+                readingState, current.type, current.publication,
+                isLast = current.next == null,
+                everyOtherRead = current.everyOutsideRead && everyInFileRead,
+            )
             TextReader(
                 current.text.archive, current.title, session, onBack = onBack, type = current.type, end = end,
                 chapterOf = { inFile ->
@@ -453,7 +467,11 @@ fun ReaderHost(
         }
         is Opening.Ready -> {
             var noticeOpen by remember(current) { mutableStateOf(true) }
-            val offerMark = ReadingStates.offerMarkCompleted(readingState, current.type, current.publication, isLast = current.next == null)
+            val offerMark = ReadingStates.offerMarkCompleted(
+                readingState, current.type, current.publication,
+                isLast = current.next == null,
+                everyOtherRead = current.everyOtherRead,
+            )
             Box(modifier = Modifier.fillMaxSize()) {
                 ImageReader(
                     store = store,
@@ -502,15 +520,18 @@ fun ReaderHost(
  * [marker] gives Kavita's marker of the same place, read when the place is handed out.
  */
 /** A novel's chapters for the reader's Chapters sheet; a book has none and keeps its contents. */
-private fun chapterRows(store: LibraryStore, workId: String, type: WorkType): List<ReaderChapterRow>? {
+private fun chapterRows(store: LibraryStore, chapters: List<StoredChapter>, type: WorkType): List<ReaderChapterRow>? {
     if (type != WorkType.NOVELS) return null
-    return store.chapters(workId).map { chapter ->
+    return chapters.map { chapter ->
         val progress = store.progress(chapter.id)
         val read = progress.readMark != null
         val share = (progress.position as? TextPosition)?.fraction?.value?.div(100)
         ReaderChapterRow(chapter.id, chapter.name, read, share?.takeIf { !read && it in 1..99 })
     }
 }
+
+private fun everyEarlierInFileRead(reading: SplitReading, chapterCount: Int): Boolean =
+    (0 until chapterCount - 1).all { reading.progressOf(it).readMark != null }
 
 /**
  * What the image reader's Automatic reads of a chapter: its images' sizes, the work's genre and tag
@@ -723,17 +744,19 @@ private fun openChapter(
         val moved = store.progress(opened.chapterId).position?.device == KavitaProgress.DEVICE
         val previous = store.alternatives(workId)
             .firstOrNull { moved && it.reason == LibraryStore.PREVIOUS && it.chapterId == opened.chapterId }
+        val rows = imageChapterRows(store, chapters)
         return Opening.Ready(
             opened, title, chapters.getOrNull(index + 1), previous, turn.token, round, store.imageMode(workId, ImageModeDetection.detect(imageSignals(opened, details.tags)).mode),
             before = chapters.getOrNull(index - 1),
             place = ChapterPlace(index + 1, chapters.size).takeIf { index >= 0 },
-            rows = imageChapterRows(store, chapters),
+            rows = rows,
             chapterName = chapter.name,
             workTitle = work?.title,
             rightToLeftHintSeen = store.rightToLeftHintSeen(),
             type = work?.type ?: WorkType.COMICS,
             publication = details.publication,
             readingState = store.readingState(workId).state,
+            everyOtherRead = rows.all { it.id == chapter.id || it.read },
         )
     } catch (e: Exception) {
         opened.release()
@@ -798,10 +821,17 @@ private fun openText(
         var nextNow = next
         if (turn == null && (chapter.tocKey.isNotEmpty() || FolderConvention.splitsByContents(chapter.path))) {
             when (val file = store.splitOpening(text.chapterId, SplitContents.of(text.archive))) {
-                is SplitOpening -> return Opening.ReadySplit(
-                    text, work ?: chapter.name, file, round, type, afterFile, order, workId, store.textSettings(workId), store.textMode(workId),
-                    chapterRows(store, workId, type), store.pagesHintSeen(), publication, readingState,
-                )
+                is SplitOpening -> {
+                    val present = store.chapters(workId)
+                    val rows = chapterRows(store, present, type)
+                    val inFile = file.chapterIds.toSet()
+                    val everyOutsideRead = rows?.all { it.id in inFile || it.read }
+                        ?: present.all { it.id in inFile || store.progress(it.id).readMark != null }
+                    return Opening.ReadySplit(
+                        text, work ?: chapter.name, file, round, type, afterFile, order, workId, store.textSettings(workId), store.textMode(workId),
+                        rows, store.pagesHintSeen(), publication, readingState, everyOutsideRead,
+                    )
+                }
                 // A file that lost its division since the folder was read: one chapter took the
                 // place of the ones it had, and the reading is that chapter's from here on, with its
                 // name and the chapter after it as the work's chapters are now.
@@ -818,9 +848,13 @@ private fun openText(
         // The marker known for the saved place, queued here or agreed with Kavita: it opens a place
         // from Kavita, and goes with the place when the end block saves it with no move first.
         val marker = turn?.let { store.syncItem(whole.chapterId)?.knownPlace(progress.position as? TextPosition)?.marker }
+        val present = store.chapters(workId)
+        val rows = chapterRows(store, present, type)
+        val everyOtherRead = rows?.all { it.id == whole.chapterId || it.read }
+            ?: present.all { it.id == whole.chapterId || store.progress(it.id).readMark != null }
         return Opening.ReadyText(
             whole, title, progress, round, turn, marker, type, nextNow, order, workId, store.textSettings(workId), store.textMode(workId),
-            chapterRows(store, workId, type), store.pagesHintSeen(), publication, readingState,
+            rows, store.pagesHintSeen(), publication, readingState, everyOtherRead,
         )
     } catch (e: Exception) {
         text.release()
