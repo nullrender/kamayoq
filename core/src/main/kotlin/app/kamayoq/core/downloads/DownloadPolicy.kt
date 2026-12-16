@@ -29,5 +29,7 @@ object DownloadPolicy {
     /** Off by default so existing behaviour (downloading on any network) does not change. */
     const val DEFAULT_WIFI_ONLY = false
 
-    fun check(wifiOnly: Boolean, network: DownloadNetwork): DownloadDecision = DownloadDecision.ALLOW
+    fun check(wifiOnly: Boolean, network: DownloadNetwork): DownloadDecision =
+        if (wifiOnly && network != DownloadNetwork.UNMETERED) DownloadDecision.WIFI_REQUIRED
+        else DownloadDecision.ALLOW
 }

@@ -69,6 +69,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.unit.dp
+import app.kamayoq.core.downloads.DownloadDecision
 import app.kamayoq.core.downloads.DownloadPolicy
 import app.kamayoq.core.home.ChapterReading
 import app.kamayoq.core.home.ContinueTargets
@@ -161,6 +162,7 @@ internal fun WorkScreen(
     var details by remember(workId) { mutableStateOf(WorkDetails.NONE) }
     var cover by remember(workId) { mutableStateOf<ImageBitmap?>(null) }
     val notices = remember { SnackbarHostState() }
+    val context = LocalContext.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
 
@@ -249,6 +251,10 @@ internal fun WorkScreen(
         downloadSheet = false
         closeSelection()
         val sync = kavitaSync ?: return
+        if (DownloadPolicy.check(downloadWifiOnly, currentDownloadNetwork(context)) == DownloadDecision.WIFI_REQUIRED) {
+            notify(resources.getString(R.string.download_wifi_only_blocked))
+            return
+        }
         scope.launch {
             val count = withContext(Dispatchers.IO) { sync.download(workId, rows.map { it.chapter }) }
             notify(

@@ -59,6 +59,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import app.kamayoq.core.backup.BackupFormat
+import app.kamayoq.core.downloads.DownloadDecision
+import app.kamayoq.core.downloads.DownloadPolicy
 import app.kamayoq.core.library.IgnoreReason
 import app.kamayoq.core.library.IgnoredFile
 import app.kamayoq.core.library.StateFilter
@@ -190,6 +192,11 @@ fun LibraryApp(
     // for it: read before, Home and the Library would still show what the visit took away.
     var visitWrite by remember { mutableStateOf<Job?>(null) }
     val context = LocalContext.current
+    // Falls back to device preferences when callers such as tests omit the Application instance.
+    val downloads = remember(downloadPreferences, context) {
+        downloadPreferences ?: DownloadPreferences(context.applicationContext)
+    }
+    var downloadWifiOnly by remember(downloads) { mutableStateOf(downloads.wifiOnly()) }
 
     fun backUp(current: Uri) {
         // The app's context: the backup may outlive this screen.
@@ -524,6 +531,11 @@ fun LibraryApp(
     }
     fun downloadFromHome(work: String, chapter: StoredChapter) {
         scope.launch {
+            if (DownloadPolicy.check(downloadWifiOnly, currentDownloadNetwork(context)) == DownloadDecision.WIFI_REQUIRED) {
+                homeNotices.currentSnackbarData?.dismiss()
+                homeNotices.showSnackbar(homeResources.getString(R.string.download_wifi_only_blocked), duration = SnackbarDuration.Long)
+                return@launch
+            }
             val (count, here) = withContext(Dispatchers.IO) { kavitaSync.download(work, listOf(chapter)) to kavitaSync.isDownloaded(chapter) }
             homeNotices.currentSnackbarData?.dismiss()
             homeNotices.showSnackbar(homeDownloadNotice(homeResources, count, here), duration = SnackbarDuration.Long)
@@ -579,6 +591,7 @@ fun LibraryApp(
                 },
                 onBack = { openWorkId = null },
                 waitForSaves = { opening.turns.waitForSaves() },
+                downloadWifiOnly = downloadWifiOnly,
             )
         }
         showIgnored -> {
@@ -727,6 +740,11 @@ fun LibraryApp(
                             kavitaKeptWorks = kavitaKeptWorks,
                             lastBackupAt = folderBackupAt,
                             onOpenAbout = { showAbout = true },
+                            downloadWifiOnly = downloadWifiOnly,
+                            onDownloadWifiOnlyChange = { enabled ->
+                                downloads.setWifiOnly(enabled)
+                                downloadWifiOnly = enabled
+                            },
                         )
                         AppTab.LIBRARY -> LibraryScreen(
                             rows = rows,
