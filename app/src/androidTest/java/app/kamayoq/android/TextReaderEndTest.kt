@@ -1,17 +1,23 @@
 package app.kamayoq.android
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.kamayoq.core.progress.ChapterProgress
 import app.kamayoq.core.progress.ReadMarkSource
 import app.kamayoq.core.progress.TextPosition
 import app.kamayoq.core.reader.EpubArchive
 import app.kamayoq.core.reader.ReaderMessage
+import app.kamayoq.core.reader.TapZones
 import app.kamayoq.core.reader.TextReading
 import app.kamayoq.epubfixtures.EpubFixtures
 import android.view.View
@@ -129,6 +135,11 @@ class TextReaderEndTest {
 
     private fun endBlockShows() = compose.onAllNodesWithText(endOfBook()).fetchSemanticsNodes().isNotEmpty()
 
+    private fun settingsDescription() = compose.activity.getString(R.string.reader_settings_description)
+
+    private fun settingsShows() =
+        compose.onAllNodesWithContentDescription(settingsDescription()).fetchSemanticsNodes().isNotEmpty()
+
     /**
      * The last section from the contents, then Next page until the end block shows. The short book
      * runs to about 90 pages on the emulator, 30 of them in the last section (emulator 44316557957):
@@ -195,5 +206,32 @@ class TextReaderEndTest {
         compose.onNodeWithText(compose.activity.getString(R.string.reader_mode_scroll)).performClick()
 
         compose.waitUntil(15_000) { !endBlockShows() }
+    }
+
+    // readToTheEnd turns pages through the accessibility action, so the controls stay shown until
+    // a real touch hides them and another brings them back.
+    @Test
+    fun `dado o bloco de fim quando toco no centro então os controles somem e voltam`() {
+        readToTheEnd()
+        compose.onNodeWithContentDescription(settingsDescription()).assertExists()
+
+        compose.onRoot().performTouchInput { click(center) }
+        compose.waitUntil(15_000) { !settingsShows() }
+
+        compose.onRoot().performTouchInput { click(center) }
+        compose.waitUntil(15_000) { settingsShows() }
+    }
+
+    @Test
+    fun `dado o bloco de fim quando toco na esquerda então o bloco some e a última página volta`() {
+        readToTheEnd()
+
+        compose.onRoot().performTouchInput { click(Offset(width * (TapZones.SIDE / 2).toFloat(), centerY)) }
+
+        compose.waitUntil(15_000) { !endBlockShows() }
+        compose.waitForIdle()
+        var visibility = View.INVISIBLE
+        compose.runOnUiThread { visibility = checkNotNull(compose.activity.window.decorView.findWebView()).visibility }
+        assertEquals("The last page did not become visible again", View.VISIBLE, visibility)
     }
 }
