@@ -257,6 +257,25 @@ object EpubFixtures {
         return epub3("Livro de posições", sections, sections.map { TocItem(it.title, it.file) })
     }
 
+    /**
+     * Three sections whose every word is unique, like [positions], with two paragraphs in each of
+     * the first two sections and eight in the third. Reopening inside the third section in Scroll
+     * leaves fewer than five screens behind, so the paginator preloads the first section above the
+     * second after the restore.
+     */
+    fun shortLeadPositions(): ByteArray {
+        val paragraphsPerSection = listOf(2, 2, 8)
+        val sections = paragraphsPerSection.withIndex().map { (index, paragraphs) ->
+            val number = index + 1
+            Section(
+                "s$number.xhtml",
+                "Seção $number",
+                numberedParts(number, "Parte", "parte-$number-", 1..1, paragraphs),
+            )
+        }
+        return epub3("Livro de posições curtas", sections, sections.map { TocItem(it.title, it.file) })
+    }
+
     /** One spine item above the paginator's 512 KiB threshold, so it renders in chunks, every word unique. */
     fun positionsCompiled(): ByteArray {
         val chapters = 1..40

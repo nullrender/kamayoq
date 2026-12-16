@@ -49,6 +49,7 @@ class EpubFixturesTest {
             EpubFixtures.links(),
             EpubFixtures.fixedLayout(),
             EpubFixtures.positions(),
+            EpubFixtures.shortLeadPositions(),
             EpubFixtures.positionsCompiled(),
             EpubFixtures.novel(),
         )
@@ -167,6 +168,24 @@ class EpubFixturesTest {
         assertContains(section, "<table><tr>")
         assertFalse("tbody" in section)
         assertContains(section, """id="parte-2-1"""")
+    }
+
+    @Test
+    fun `dado o livro de posições com começo curto, então tem três seções de dois, dois e oito parágrafos com palavras únicas`() {
+        val entries = entriesOf(EpubFixtures.shortLeadPositions())
+        val opf = entries.text("OEBPS/content.opf")
+
+        assertEquals(3, Regex("<itemref ").findAll(opf).count())
+        assertEquals(3, Regex("<li>").findAll(entries.text("OEBPS/nav.xhtml")).count())
+        assertEquals(2, Regex("<p>").findAll(entries.text("OEBPS/s1.xhtml")).count())
+        assertEquals(2, Regex("<p>").findAll(entries.text("OEBPS/s2.xhtml")).count())
+        assertEquals(8, Regex("<p>").findAll(entries.text("OEBPS/s3.xhtml")).count())
+        assertContains(entries.text("OEBPS/s3.xhtml"), """id="parte-3-1"""")
+        val words = (1..3).flatMap { number ->
+            Regex("""m\d+n\d+""").findAll(entries.text("OEBPS/s$number.xhtml")).map { it.value }.toList()
+        }
+        assertEquals(12 * 40, words.size)
+        assertEquals(words.size, words.toSet().size)
     }
 
     @Test

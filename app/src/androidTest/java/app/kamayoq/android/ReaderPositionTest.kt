@@ -321,6 +321,50 @@ class ReaderPositionTest {
         assertEquals("moves after the restore: ${reader.moves()}", saved.asTextPosition(), reader.guardedFrom(saved).position)
     }
 
+    // A font or image finishing its load in the section already mounted above expands that view;
+    // scroll anchoring shifts scrollTop to keep the visible text still, and that shift must not be
+    // reported as a scroll by the person.
+    @Test
+    fun `dado o livro reaberto em Rolar quando a seção anterior muda de altura então a posição salva fica`() {
+        open(EpubFixtures.positions())
+        val saved = readTo("OEBPS/s3.xhtml#parte-3-1")
+        val reader = Reader(position = saved.position.cfi, flow = ReaderFlow.SCROLL)
+        reader.settle()
+
+        val grew = reader.evaluate(
+            "(() => { const prev = document.querySelector('foliate-view').renderer.getContents().find(c => c.index === 1); " +
+                "if (!prev) return false; const block = prev.doc.createElement('div'); " +
+                "block.style.height = '400px'; prev.doc.body.prepend(block); return true })()",
+        )
+        assertEquals("true", grew)
+
+        reader.settle()
+        Thread.sleep(500)
+        reader.settle()
+
+        reader.assertShows(saved.word)
+        assertEquals("moves after the restore: ${reader.moves()}", saved.asTextPosition(), reader.guardedFrom(saved).position)
+    }
+
+    // With fewer than five screens behind the restored place in Scroll, the scroll listener
+    // preloads the first section above the second and shifts scrollTop to compensate; that preload
+    // must not be reported as a scroll by the person.
+    @Test
+    fun `dado o livro reaberto em Rolar com menos de cinco telas atrás quando a seção anterior pré-carrega então a posição salva fica`() {
+        open(EpubFixtures.shortLeadPositions())
+        val saved = readTo("OEBPS/s3.xhtml#parte-3-1")
+        val reader = Reader(position = saved.position.cfi, flow = ReaderFlow.SCROLL)
+
+        reader.settle()
+        Thread.sleep(3_000)
+        reader.settle()
+
+        val loaded = reader.evaluate("document.querySelector('foliate-view').renderer.getContents().some(c => c.index === 0)")
+        assertEquals("true", loaded)
+        reader.assertShows(saved.word)
+        assertEquals("moves after the restore: ${reader.moves()}", saved.asTextPosition(), reader.guardedFrom(saved).position)
+    }
+
     // The fork lets the first scroll after a jump pass silently (its #justAnchored flag).
     @Test
     fun `dado o livro reaberto em Rolar quando rolo com o dedo uma vez então a posição nova é aceita`() {
