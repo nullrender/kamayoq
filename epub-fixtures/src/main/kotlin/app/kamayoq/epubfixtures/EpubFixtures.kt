@@ -52,6 +52,22 @@ object EpubFixtures {
     }
 
     /**
+     * EPUB 3 whose stylesheet pins dark text colors on the body, paragraphs and links, plus one
+     * light link that keeps contrast on dark themes.
+     */
+    fun fixedColors(): ByteArray {
+        val section = Section(
+            "s1.xhtml",
+            "Capítulo 1",
+            """<p id="prose">O faroleiro anotou a maré antes de acender a lâmpada do cais.</p>""" + "\n" +
+                """<p><a id="dark-link" href="#prose">Voltar ao começo</a> e <a id="bright-link" href="#prose">nota clara</a>.</p>""" + "\n" +
+                paragraphs(1, 4),
+            head = """<style>body { color: #222; } p { color: black; } a#dark-link { color: #0000ee; } a#bright-link { color: #7db4ff; }</style>""",
+        )
+        return epub3("Livro com cores fixas", listOf(section), listOf(TocItem(section.title, section.file)))
+    }
+
+    /**
      * EPUB 3 with a heading, a superscript footnote mark, an empty marker span, a hidden footnote
      * aside, and a section containing an inline image, for reflow anchor checks on non-prose pages.
      */

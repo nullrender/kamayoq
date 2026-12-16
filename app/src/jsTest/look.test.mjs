@@ -1,7 +1,7 @@
 // The settings panel's look as CSS (slice 5): defaults under the book, what the person chose over it.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { DEFAULT_LOOK, checkedLook, stylesOf, sidesOf, hostBackgroundOf, probeLanguage } from '../main/assets/reader/look.js'
+import { DEFAULT_LOOK, checkedLook, stylesOf, sidesOf, hostBackgroundOf, probeLanguage, readableColor } from '../main/assets/reader/look.js'
 
 const ORIGIN = 'https://appassets.androidplatform.net'
 const look = changes => ({ ...DEFAULT_LOOK, background: '#EFE4CC', text: '#3A2E20', ...changes })
@@ -107,5 +107,48 @@ test('dado o idioma declarado do livro, então a medida da hifenização é nele
 test('dado um livro sem idioma ou em chinês, japonês ou coreano, então não há medida nem aviso', () => {
     for (const lang of [undefined, null, '', 'zh', 'zh-Hant', 'ja', 'ko', 'ko-KR'])
         assert.equal(probeLanguage(lang), null, String(lang))
+})
+
+test('dado texto escuro sobre fundo escuro ou preto, então vale a cor de texto do tema', () => {
+    assert.equal(readableColor('rgb(34, 34, 34)', '#11100E', '#E9E8E5'), '#E9E8E5')
+    assert.equal(readableColor('rgb(0, 0, 0)', '#11100E', '#E9E8E5'), '#E9E8E5')
+    assert.equal(readableColor('rgb(34, 34, 34)', '#000000', '#D9D7DE'), '#D9D7DE')
+    assert.equal(readableColor('rgb(0, 0, 0)', '#000000', '#D9D7DE'), '#D9D7DE')
+})
+
+test('dado um link com cor própria abaixo de 4,5:1 no tema escuro ou preto, então vale a cor de texto do tema', () => {
+    assert.equal(readableColor('rgb(0, 0, 238)', '#11100E', '#E9E8E5'), '#E9E8E5')
+    assert.equal(readableColor('rgb(0, 0, 238)', '#000000', '#D9D7DE'), '#D9D7DE')
+    assert.equal(readableColor('rgb(139, 0, 0)', '#11100E', '#E9E8E5'), '#E9E8E5')
+})
+
+test('dado texto claro sobre fundo claro ou sépia, então vale a cor de texto do tema', () => {
+    assert.equal(readableColor('rgb(255, 255, 255)', '#F7F6F3', '#1C1A17'), '#1C1A17')
+    assert.equal(readableColor('rgb(230, 224, 210)', '#EFE4CC', '#3A2E20'), '#3A2E20')
+})
+
+test('dado cores no limite de 4,5:1 da WCAG, então 4,5:1 ou mais fica e abaixo disso troca para a cor do tema', () => {
+    assert.equal(readableColor('#767676', '#FFFFFF', '#1C1A17'), '#767676')
+    assert.equal(readableColor('#777777', '#FFFFFF', '#1C1A17'), '#1C1A17')
+    assert.equal(readableColor('#757575', '#000000', '#D9D7DE'), '#757575')
+    assert.equal(readableColor('#747474', '#000000', '#D9D7DE'), '#D9D7DE')
+})
+
+test('dado texto semitransparente, então o contraste mede a cor composta sobre o fundo do tema', () => {
+    assert.equal(readableColor('rgba(255, 255, 255, 0.25)', '#000000', '#D9D7DE'), '#D9D7DE')
+    assert.equal(readableColor('rgba(255, 255, 255, 0.8)', '#000000', '#D9D7DE'), 'rgba(255, 255, 255, 0.8)')
+})
+
+test('dado texto ou link do livro com contraste de pelo menos 4,5:1 com o fundo do tema, então a cor do livro continua', () => {
+    assert.equal(readableColor('rgb(34, 34, 34)', '#F7F6F3', '#1C1A17'), 'rgb(34, 34, 34)')
+    assert.equal(readableColor('rgb(0, 0, 0)', '#F7F6F3', '#1C1A17'), 'rgb(0, 0, 0)')
+    assert.equal(readableColor('rgb(0, 0, 238)', '#F7F6F3', '#1C1A17'), 'rgb(0, 0, 238)')
+    assert.equal(readableColor('rgb(125, 180, 255)', '#11100E', '#E9E8E5'), 'rgb(125, 180, 255)')
+})
+
+test('dado nenhum fundo de tema ou uma cor que não é entendida, então a cor do livro continua', () => {
+    assert.equal(readableColor('rgb(34, 34, 34)', null, '#E9E8E5'), 'rgb(34, 34, 34)')
+    assert.equal(readableColor('rgb(34, 34, 34)', '#11100E', null), 'rgb(34, 34, 34)')
+    assert.equal(readableColor('currentColor', '#11100E', '#E9E8E5'), 'currentColor')
 })
 

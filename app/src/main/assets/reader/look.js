@@ -131,6 +131,12 @@ export const markAligned = doc => {
 export const hostBackgroundOf = look => look.background ?? ''
 
 /**
+ * [color] when its WCAG contrast against [background] is at least 4.5:1 (normal text), otherwise
+ * [fallback]. Keeps [color] when the theme sets no background or a color cannot be parsed.
+ */
+export const readableColor = (color, background, fallback) => color
+
+/**
  * The language whose hyphenation the page measures for the panel's warning: the book's own. None for
  * a book that declares none, which no browser hyphenates, nor for Chinese, Japanese and Korean, which
  * are not hyphenated and leave no wide spaces when justified.

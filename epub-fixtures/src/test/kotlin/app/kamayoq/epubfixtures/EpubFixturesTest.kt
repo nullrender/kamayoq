@@ -34,6 +34,7 @@ class EpubFixturesTest {
         listOf(
             EpubFixtures.short(),
             EpubFixtures.styled(),
+            EpubFixtures.fixedColors(),
             EpubFixtures.illustrated(),
             EpubFixtures.compiled(),
             EpubFixtures.epub2WithNcx(),
@@ -173,5 +174,15 @@ class EpubFixturesTest {
     @Test
     fun `dado o gerador, quando crio duas vezes, então os bytes são iguais`() {
         assertContentEquals(EpubFixtures.short(), EpubFixtures.short())
+    }
+
+    @Test
+    fun `dado o livro com cores fixas, então o CSS fixa cor escura no corpo, nos parágrafos e no link`() {
+        val section = entriesOf(EpubFixtures.fixedColors()).text("OEBPS/s1.xhtml")
+
+        assertContains(section, "body { color: #222; }")
+        assertContains(section, "p { color: black; }")
+        assertContains(section, """id="dark-link"""")
+        assertContains(section, """id="bright-link"""")
     }
 }
