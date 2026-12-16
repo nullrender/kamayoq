@@ -535,4 +535,9 @@
     <string name="about_third_party_licenses">Third-party licenses</string>
     <string name="about_open_license">Read full license</string>
     <string name="about_license_load_failed">Couldn\'t open this license.</string>
+    <!-- Download only on Wi-Fi (slice 7, item 6): Settings switch and notice when blocked. -->
+    <string name="settings_download_wifi_only">Download only on Wi-Fi</string>
+    <string name="settings_download_wifi_only_on">On · doesn\'t download on mobile data or on a network that charges for use</string>
+    <string name="settings_download_wifi_only_off">Off · downloads on any network</string>
+    <string name="download_wifi_only_blocked">Didn\'t download: this network is mobile data or charges for use. Ask again on a regular Wi-Fi.</string>
 </resources>

@@ -115,6 +115,7 @@ fun LibraryApp(
     deviceId: String,
     restores: Restores,
     covers: WorkCovers? = null,
+    downloadPreferences: DownloadPreferences? = null,
 ) {
     val scope = rememberCoroutineScope()
     var tree by remember { mutableStateOf(folder.saved()) }

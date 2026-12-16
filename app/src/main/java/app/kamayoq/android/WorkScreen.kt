@@ -69,6 +69,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.unit.dp
+import app.kamayoq.core.downloads.DownloadPolicy
 import app.kamayoq.core.home.ChapterReading
 import app.kamayoq.core.home.ContinueTargets
 import app.kamayoq.core.library.FolderConvention
@@ -124,6 +125,7 @@ internal fun WorkScreen(
     onOpenChapter: (String) -> Unit,
     onBack: () -> Unit,
     waitForSaves: suspend () -> Unit = {},
+    downloadWifiOnly: Boolean = DownloadPolicy.DEFAULT_WIFI_ONLY,
 ) {
     var work by remember(workId) { mutableStateOf<StoredWork?>(null) }
     var workConnected by remember(workId) { mutableStateOf(false) }

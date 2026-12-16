@@ -461,4 +461,8 @@
     <string name="about_third_party_licenses">Licenças de terceiros</string>
     <string name="about_open_license">Ler a licença completa</string>
     <string name="about_license_load_failed">Não foi possível abrir esta licença.</string>
+    <string name="settings_download_wifi_only">Baixar só no Wi-Fi</string>
+    <string name="settings_download_wifi_only_on">Ligado · não baixa em dados móveis nem em rede que cobra pelo uso</string>
+    <string name="settings_download_wifi_only_off">Desligado · baixa em qualquer rede</string>
+    <string name="download_wifi_only_blocked">Não baixou: esta rede é de dados móveis ou cobra pelo uso. Peça de novo num Wi-Fi comum.</string>
 </resources>

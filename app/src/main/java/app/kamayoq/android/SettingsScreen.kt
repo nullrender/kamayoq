@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import app.kamayoq.core.downloads.DownloadPolicy
 import app.kamayoq.data.BackupResult
 import app.kamayoq.data.HomeContent
 import app.kamayoq.data.StoredChapter
@@ -92,6 +93,8 @@ internal fun SettingsScreen(
     now: Instant = Instant.now(),
     zone: ZoneId = ZoneId.systemDefault(),
     onOpenAbout: () -> Unit = {},
+    downloadWifiOnly: Boolean = DownloadPolicy.DEFAULT_WIFI_ONLY,
+    onDownloadWifiOnlyChange: (Boolean) -> Unit = {},
 ) {
     disconnectSummary?.let { summary ->
         KavitaDisconnectDialog(

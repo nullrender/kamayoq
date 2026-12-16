@@ -29,6 +29,8 @@ open class KamayoqApp : Application() {
         private set
     lateinit var covers: WorkCovers
         private set
+    lateinit var downloadPreferences: DownloadPreferences
+        private set
 
     // Set instead of everything above when the library cannot open: only the failure screen runs.
     var failure: LibraryFailure? = null
@@ -49,6 +51,7 @@ open class KamayoqApp : Application() {
         folder = ChosenFolder(this)
         kavita = KavitaAccess(this)
         covers = WorkCovers(File(filesDir, "covers"))
+        downloadPreferences = DownloadPreferences(this)
         kavitaSync = KavitaSync(store, kavita, File(cacheDir, "kavita"), covers = covers, downloadFolder = File(filesDir, "downloads"))
         opening = ChapterOpening(this, folder, store, kavitaSync::chapterFile)
         // Lives as long as the app: a backup started on a screen that goes away still ends.
