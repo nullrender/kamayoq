@@ -40,7 +40,7 @@ The position does not mark or unmark chapters on its own: they are two separate 
 - **value:** Reading, Want to Read, On Hold, Dropped, Read, or none;
 - **who changed it:** the person or one of the three automatic rules (start, resume, finish);
 - **previous value and when**, for the line "Mudou sozinho para Lendo · Voltar a Quero ler" ("Changed by itself to Reading · Back to Want to Read") and for Undo. The line disappears when the person changes the status by hand, including to no status;
-- **pause point** (C5, decision in section 8): when entering On Hold, the app stores the resume position at that moment. If there was no position, the point becomes the first position read after the pause. The point survives closing the app, does not change if the person goes back before it, and is erased when the work leaves On Hold.
+- **pause point** (C5, decision in section 8; changed on 16/12/2026, section 10): the app stores the resume position at **every** decision on the status, the pause included. If there was no position, the point is empty and the count starts from the beginning: 1 % resumes. The point survives closing the app and does not change if the person goes back before it.
 
 Alongside the work, two pieces of data the rules read:
 - **publication status:** Ongoing, Completed, On Hiatus, Cancelled, or **unknown**;
@@ -86,9 +86,9 @@ Each rule says **which event** authorizes it (C4, decision in section 8). An eve
 
 | Rule | Acts on | Event that authorizes it | Fires when | Never fires |
 |---|---|---|---|---|
-| Start → Reading | no status, Want to Read | forward reading, or marking as read (one or batch) | progress goes **beyond** the end of the 1st chapter, or 200 basis points (2 %) in a book | unmarking; stopping exactly at the end of the 1st chapter |
-| Resume → Reading | On Hold | forward reading, on this device or coming from another (D3) | since the **pause point** (2c), finished a chapter beyond it, or advanced 100 basis points (1 %), adding up several days of reading | going backwards; marking by hand done on this device; no pause point yet (the first position read becomes the point) |
-| Finish → Read | any status except Read | an event that **completes the last available chapter**: finishing reading it, marking it read alone or in a batch that includes it, or that reading coming from another device | and the publication is Completed and missing = 0, known | unmarking any chapter; a batch that does not include the last one; publication Cancelled, Ongoing or unknown; missing unknown; arrival of the information that the publication ended (the Work page only shows "Publicação concluída · você leu tudo · Marcar como Lido" — "Publication completed · you read everything · Mark as Read") |
+| Start → Reading | no status, Want to Read | forward reading, or marking as read (one or batch) | reading reaches the end block of a chapter **that had no read mark before**, or 200 basis points (2 %) in a book volume with no read mark before (section 10) | unmarking; rereading a chapter or volume already read |
+| Resume → Reading | On Hold | forward reading, on this device or coming from another (D3) | since the **pause point** (2c), finished a chapter that had no read mark before, or advanced 100 basis points (1 %) in a book volume with no read mark before, adding up several days of reading | going backwards; rereading a chapter or volume already read; marking by hand done on this device |
+| Finish → Read | any status except Read | an event that **completes the last available chapter for the first time** (it had no read mark before): finishing reading it, marking it read alone or in a batch that includes it, or that reading coming from another device | and the publication is Completed and missing = 0, known | unmarking any chapter; a batch that does not include the last one; publication Cancelled, Ongoing or unknown; missing unknown; arrival of the information that the publication ended (the Work page only shows "Publicação concluída · você leu tudo · Marcar como Lido" — "Publication completed · you read everything · Mark as Read") |
 
 **Progress coming from another device (D3, decision in section 8):** Kavita stores finishing reading and marking as read in the same field, so the app **does not know** whether incoming progress was reading or marking by hand. The contract treats all progress that arrives through sync as reading, also for "resume". The possible error (a mark by hand on another device taking the work out of On Hold on this one) comes with a notice, Undo and the line "Mudou sozinho para Lendo · Voltar a Em pausa" ("Changed by itself to Reading · Back to On Hold").
 
@@ -139,11 +139,11 @@ Decided on 24/10/2026: the contract approved with the four choices (fraction as 
 *Statuses and events*
 - given "Omniscient Reader's Viewpoint" in Reading, when sync brings the same progress, then nothing changes in the status;
 - given a work in Want to Read chosen by the person, when sync brings no progress, then it stays Want to Read;
-- given a work with no status, when progress stops exactly at the end of chapter 1, then it stays with no status; when it goes past it, then it goes to Reading with a notice;
-- given a book with no status, when the fraction reaches 199, then it stays with no status; at 200, it stays with no status; at 201, it goes to Reading;
+- given a work with no status, when reading reaches the end block of chapter 1, then it goes to Reading with a notice (section 10);
+- given a book with no status, when the fraction reaches 199, then it stays with no status; at 200, it goes to Reading (section 10);
 - given a work On Hold with pause point at 130, when reading goes to 140, 150 … 230 over several days, then it goes back to Reading on reaching 230; at 229, it stays On Hold;
 - given a work On Hold, when the person goes back before the pause point and then advances, then the count continues from the pause point;
-- given a work paused with no position, when the first position arrives, then it becomes the pause point and the work stays On Hold;
+- given a work paused with no position, when reading advances 1 % from the start, then it goes back to Reading (section 10);
 - given a work On Hold, when the app is closed and reopened, then the pause point stays the same;
 - given "Gantz" with 170 of 170 read and 9 missing, then it stays Reading;
 - given a Completed work with everything read and missing unknown, then it stays Reading;
@@ -210,3 +210,14 @@ Decided on 24/10/2026: the contract approved with the four choices (fraction as 
 - **Where it opens:** from the first image if it was never opened or if the last reading reached the end block; in any other case, read or not, where reading stopped. An interrupted reread returns to the reread's point and the chapter stays read (C1). Unlike Mihon, where a read chapter always opens from the start.
 - **Position in the Strip (technical):** the image counted from 0 and the total images; position equal to the total means "at the end block". Stored on every change, also after the end. If the stored total is not the file's current one, it opens on the first image (matching with the new file is rule E1, at import).
 - **Complete reads (technical):** adds 1 the first time the end block appears in each opening of the chapter; scrolling up and down at the end does not add again. The read mark that already existed (date and origin) does not change.
+
+## 10. Reading-state rules after the research of 22/11/2026 (16/12/2026)
+
+The person's answers of 22/11/2026 to the five questions of the reading-state research (P1 to P5, each with the recommended option; P2 and P3 "for now", P5 "it can change later"). This section and the edits marked "section 10" above make the contract say what the code does.
+
+- **Rereading does not move the status (P3).** Only a chapter, or a book volume, that had no read mark before starts, resumes or finishes the work. Rereading one already read, to its end or past 1 %, keeps the status. Known limit for books, accepted: the app keeps the pause point, not the farthest point read, so going back before pausing, or a volume left half read with no mark, can still resume.
+- **The code wins on three silent differences (P5).** Start fires at the end block of any chapter with no read mark before, not "beyond the end of the 1st chapter" (checked on the test device in slice 2). In a book, 200 basis points already starts. The pause point is stored at every decision on the status; with no position it is empty and the count starts from the beginning.
+- **A caught-up work leaves Continue reading (P2)** until a new chapter arrives. Caught up means every present chapter read and the position at the end of the last one; a work read by marks alone, with no position, keeps entering (decision of 22/11/2026). In doubt (a last section the reader does not reach, a book read on Kavita, a reread stopped midway) the work stays.
+- **Mark as Read on the end block (P2).** The end block of the last chapter or volume offers it when the app cannot set Read by itself: any book, an unknown publication (a local work) or a Cancelled one; not for a series still being published, nor for a work already Read. It is the person's choice, with a notice and Undo.
+- **Notices with Undo stay until touched (P4)** and can be closed; a new notice replaces the one on screen. Every automatic change has its notice also when the reader closes on Home.
+
