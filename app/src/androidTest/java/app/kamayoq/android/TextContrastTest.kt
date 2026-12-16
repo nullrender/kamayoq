@@ -172,6 +172,42 @@ class TextContrastTest {
         return sample
     }
 
+    private class PseudoElementSample(
+        val background: String,
+        val prose: String,
+        val beforeBackground: String,
+        val beforeText: String,
+        val firstLetterBackground: String,
+        val firstLetterText: String,
+    )
+
+    private fun readPseudoElementColors(): PseudoElementSample {
+        val answer = evaluate(
+            "(() => { const doc = document.querySelector('foliate-view').renderer.getContents()[0].doc; " +
+                "const cs = (el, pseudo = null) => doc.defaultView.getComputedStyle(el, pseudo); " +
+                "const before = cs(doc.querySelector('#tag'), '::before'); " +
+                "const firstLetter = cs(doc.querySelector('#dropcap'), '::first-letter'); " +
+                "return [cs(doc.body).backgroundColor, cs(doc.querySelector('#prose')).color, " +
+                "before.backgroundColor, before.color, " +
+                "firstLetter.backgroundColor, firstLetter.color].join('|') })()",
+        )
+        val parts = answer.split('|')
+        assertEquals("Unexpected pseudo-element colors: $answer; console: $console", 6, parts.size)
+        return PseudoElementSample(parts[0], parts[1], parts[2], parts[3], parts[4], parts[5])
+    }
+
+    private fun applyPseudoElementTheme(theme: PageTheme, expectedBackground: String): PseudoElementSample {
+        instrumentation.runOnMainSync { checkNotNull(webView).applyLook(PageLook.command(shown(theme))) }
+        val deadline = SystemClock.uptimeMillis() + 10_000
+        var sample = readPseudoElementColors()
+        while (SystemClock.uptimeMillis() < deadline && sample.background != expectedBackground) {
+            SystemClock.sleep(200)
+            sample = readPseudoElementColors()
+        }
+        assertEquals(expectedBackground, sample.background)
+        return sample
+    }
+
     private fun parseRgb(css: String): Triple<Int, Int, Int> {
         val match = Regex("""rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)""").find(css)
             ?: throw AssertionError("Unexpected CSS color: $css")
@@ -316,5 +352,28 @@ class TextContrastTest {
             assertEquals("CSS transparent text became visible in $theme; console: $console", "rgba(0, 0, 0, 0)", sample.hiddenCss)
             assertEquals("Inline alpha-zero text became visible in $theme; console: $console", "rgba(0, 0, 0, 0)", sample.hiddenInline)
         }
+    }
+
+    @Test
+    fun `dado pseudo-elementos com fundo escuro próprio e texto branco quando abre no tema Claro então a cor do livro fica legível sobre o fundo deles`() {
+        open(PageTheme.LIGHT, EpubFixtures.pseudoElementColors(), "pseudo-element-colors.epub")
+        val light = readPseudoElementColors()
+
+        assertEquals("rgb(247, 246, 243)", light.background)
+        assertEquals("rgb(204, 0, 0)", light.beforeBackground)
+        assertReadable("before pseudo-element", light.beforeText, light.beforeBackground)
+        assertEquals("rgb(255, 255, 255)", light.beforeText)
+        assertEquals("rgb(139, 0, 0)", light.firstLetterBackground)
+        assertReadable("first-letter pseudo-element", light.firstLetterText, light.firstLetterBackground)
+        assertEquals("rgb(255, 255, 255)", light.firstLetterText)
+        assertEquals("rgb(34, 34, 34)", light.prose)
+
+        val sepia = applyPseudoElementTheme(PageTheme.SEPIA, "rgb(239, 228, 204)")
+        assertEquals("rgb(204, 0, 0)", sepia.beforeBackground)
+        assertReadable("before pseudo-element", sepia.beforeText, sepia.beforeBackground)
+        assertEquals("rgb(255, 255, 255)", sepia.beforeText)
+        assertEquals("rgb(139, 0, 0)", sepia.firstLetterBackground)
+        assertReadable("first-letter pseudo-element", sepia.firstLetterText, sepia.firstLetterBackground)
+        assertEquals("rgb(255, 255, 255)", sepia.firstLetterText)
     }
 }

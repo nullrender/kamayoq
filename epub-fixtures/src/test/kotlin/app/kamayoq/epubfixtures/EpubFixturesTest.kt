@@ -41,6 +41,7 @@ class EpubFixturesTest {
             EpubFixtures.styled(),
             EpubFixtures.fixedColors(),
             EpubFixtures.boxedColors(),
+            EpubFixtures.pseudoElementColors(),
             EpubFixtures.twoScreens(),
             EpubFixtures.shortSections(),
             EpubFixtures.shortLastSection(),
@@ -231,6 +232,17 @@ class EpubFixturesTest {
         assertContains(section, """id="callout-text"""")
         assertContains(section, """id="hidden-css"""")
         assertContains(section, """id="hidden-inline"""")
+    }
+
+    @Test
+    fun `dado o livro com pseudo-elementos coloridos, então traz marcador before vermelho e capitular first-letter escura com letra branca`() {
+        val section = entriesOf(EpubFixtures.pseudoElementColors()).text("OEBPS/s1.xhtml")
+
+        assertContains(section, ".tag::before { content: 'Nota'; background: #c00; color: #fff; padding: 2px 6px; margin-right: 6px; }")
+        assertContains(section, ".dropcap::first-letter { background-color: #8b0000; color: #fff; padding: 2px 4px; }")
+        assertContains(section, """id="tag"""")
+        assertContains(section, """id="dropcap"""")
+        assertContains(section, """id="prose"""")
     }
 
     @Test

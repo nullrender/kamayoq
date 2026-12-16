@@ -89,6 +89,23 @@ object EpubFixtures {
     }
 
     /**
+     * EPUB 3 with a `::before` badge and a `::first-letter` drop cap that each paint their own dark
+     * background behind white text, plus regular body prose.
+     */
+    fun pseudoElementColors(): ByteArray {
+        val section = Section(
+            "s1.xhtml",
+            "Capítulo 1",
+            """<p id="tag" class="tag">Aviso sobre a maré alta no cais.</p>""" + "\n" +
+                """<p id="dropcap" class="dropcap">Quando o farol acendeu, a maré já cobria o cais.</p>""" + "\n" +
+                """<p id="prose">O faroleiro anotou a maré antes de acender a lâmpada do cais.</p>""" + "\n" +
+                paragraphs(1, 2),
+            head = """<style>body { color: #222; } .tag::before { content: 'Nota'; background: #c00; color: #fff; padding: 2px 6px; margin-right: 6px; } .dropcap::first-letter { background-color: #8b0000; color: #fff; padding: 2px 4px; }</style>""",
+        )
+        return epub3("Livro com pseudo-elementos coloridos", listOf(section), listOf(TocItem(section.title, section.file)))
+    }
+
+    /**
      * EPUB 3 with a single short section of about two phone screens, so scrolled progress measured
      * at the top of the viewport stops near half the section at the bottom.
      */

@@ -1,7 +1,7 @@
 // The settings panel's look as CSS (slice 5): defaults under the book, what the person chose over it.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { DEFAULT_LOOK, checkedLook, stylesOf, sidesOf, hostBackgroundOf, probeLanguage, readableColor } from '../main/assets/reader/look.js'
+import { DEFAULT_LOOK, checkedLook, stylesOf, sidesOf, hostBackgroundOf, probeLanguage, readableColor, applyReadableColors, refreshReadableColors } from '../main/assets/reader/look.js'
 
 const ORIGIN = 'https://appassets.androidplatform.net'
 const look = changes => ({ ...DEFAULT_LOOK, background: '#EFE4CC', text: '#3A2E20', ...changes })
@@ -178,5 +178,79 @@ test('dado texto do livro sobre o fundo próprio de uma caixa, então a cor fica
     assert.equal(readableColor('rgb(248, 248, 242)', '#272822', '#1C1A17'), 'rgb(248, 248, 242)')
     assert.equal(readableColor('rgb(102, 217, 239)', '#272822', '#1C1A17'), 'rgb(102, 217, 239)')
     assert.equal(readableColor('rgb(26, 26, 26)', '#EEEEEE', '#E9E8E5'), 'rgb(26, 26, 26)')
+})
+
+// Node has no DOM: this minimal stylesheet document carries only what applyReadableColors reads
+// and mutates for CSS rules, so rule-level color decisions run here before the emulator.
+const fakeStyle = (initial = {}) => {
+    const props = new Map(
+        Object.entries(initial).map(([name, value]) => [name.toLowerCase(), { value, priority: '' }]),
+    )
+    return {
+        getPropertyValue: name => props.get(name.toLowerCase())?.value ?? '',
+        getPropertyPriority: name => props.get(name.toLowerCase())?.priority ?? '',
+        setProperty: (name, value, priority = '') => props.set(name.toLowerCase(), { value, priority }),
+        removeProperty: name => { props.delete(name.toLowerCase()) },
+    }
+}
+
+const fakeStylesheetDoc = ruleSpecs => {
+    const cssRules = ruleSpecs.map(({ selectorText, style }) => ({
+        type: 1,
+        selectorText,
+        style: fakeStyle(style),
+    }))
+    return {
+        documentElement: { matches: () => false },
+        body: { getAttribute: () => null, append() {} },
+        head: { prepend() {}, append() {} },
+        styleSheets: [{ disabled: false, ownerNode: null, cssRules }],
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        createElement: () => ({ setAttribute() {}, style: fakeStyle(), remove() {}, textContent: '' }),
+        defaultView: null,
+        cssRules,
+    }
+}
+
+test('dado pseudo-elementos com fundo opaco próprio e cor legível sobre ele, então a cor do livro continua em qualquer tema', () => {
+    const doc = fakeStylesheetDoc([
+        { selectorText: '.tag::before', style: { content: "'Nota'", 'background-color': 'rgb(204, 0, 0)', color: 'rgb(255, 255, 255)' } },
+        { selectorText: '.dropcap::first-letter', style: { 'background-color': 'rgb(139, 0, 0)', color: 'rgb(255, 255, 255)' } },
+        { selectorText: '::selection', style: { 'background-color': 'rgb(255, 255, 204)', color: 'rgb(0, 0, 0)' } },
+    ])
+
+    applyReadableColors(doc, { background: '#F7F6F3', text: '#1C1A17' })
+    assert.equal(doc.cssRules[0].style.getPropertyValue('color'), 'rgb(255, 255, 255)')
+    assert.equal(doc.cssRules[1].style.getPropertyValue('color'), 'rgb(255, 255, 255)')
+    assert.equal(doc.cssRules[2].style.getPropertyValue('color'), 'rgb(0, 0, 0)')
+
+    refreshReadableColors(doc, { background: '#11100E', text: '#E9E8E5' })
+    assert.equal(doc.cssRules[0].style.getPropertyValue('color'), 'rgb(255, 255, 255)')
+    assert.equal(doc.cssRules[1].style.getPropertyValue('color'), 'rgb(255, 255, 255)')
+    assert.equal(doc.cssRules[2].style.getPropertyValue('color'), 'rgb(0, 0, 0)')
+})
+
+test('dado pseudo-elemento com fundo opaco próprio e cor abaixo de 4,5:1 sobre esse fundo, então troca por cor legível contra o fundo dele', () => {
+    const doc = fakeStylesheetDoc([
+        { selectorText: '.tag::before', style: { content: "'Nota'", 'background-color': 'rgb(204, 0, 0)', color: 'rgb(153, 0, 0)' } },
+    ])
+
+    applyReadableColors(doc, { background: '#F7F6F3', text: '#1C1A17' })
+    const color = doc.cssRules[0].style.getPropertyValue('color')
+    assert.notEqual(color, 'rgb(153, 0, 0)')
+    assert.equal(readableColor(color, 'rgb(204, 0, 0)', '__low__'), color)
+})
+
+test('dado pseudo-elemento sem fundo próprio, então a cor segue o contraste contra o fundo do tema', () => {
+    const doc = fakeStylesheetDoc([
+        { selectorText: '.note::before', style: { content: "'Nota: '", color: 'rgb(34, 34, 34)' } },
+    ])
+
+    applyReadableColors(doc, { background: '#11100E', text: '#E9E8E5' })
+    assert.equal(doc.cssRules[0].style.getPropertyValue('color'), '#E9E8E5')
+
+    refreshReadableColors(doc, { background: '#F7F6F3', text: '#1C1A17' })
+    assert.equal(doc.cssRules[0].style.getPropertyValue('color'), 'rgb(34, 34, 34)')
 })
 
