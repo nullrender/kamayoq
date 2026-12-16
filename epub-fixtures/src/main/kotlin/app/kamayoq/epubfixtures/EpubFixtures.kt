@@ -81,6 +81,43 @@ object EpubFixtures {
     }
 
     /**
+     * EPUB 3 with [count] one-paragraph sections, each fitting on a single column of a two-column
+     * spread. With an even count, the last section shares the final spread with the penultimate one.
+     */
+    fun shortSections(count: Int = 4): ByteArray {
+        require(count >= 2) { "shortSections needs at least two sections" }
+        val sections = (1..count).map { number ->
+            Section(
+                "s$number.xhtml",
+                "Seção $number",
+                "<p>O faroleiro anotou a maré $number antes de acender a lâmpada do cais.</p>",
+            )
+        }
+        return epub3("Seções curtas", sections, sections.map { TocItem(it.title, it.file) })
+    }
+
+    /**
+     * EPUB 3 with a penultimate section of about two phone screens and a one-paragraph last section
+     * shorter than one screen, so at the bottom in Scroll mode the top of the viewport still lies
+     * inside the penultimate section.
+     */
+    fun shortLastSection(): ByteArray {
+        val firstBody = (1..7).joinToString("\n") { number ->
+            val sentence = "O faroleiro anotou a maré $number antes de acender a lâmpada do cais. "
+            "<p>" + sentence.repeat(3) + "</p>"
+        }
+        val sections = listOf(
+            Section("s1.xhtml", "Capítulo 1", firstBody),
+            Section(
+                "s2.xhtml",
+                "Epílogo",
+                "<p>O faroleiro apagou a lâmpada do cais quando a manhã clareou.</p>",
+            ),
+        )
+        return epub3("Última seção curta", sections, sections.map { TocItem(it.title, it.file) })
+    }
+
+    /**
      * EPUB 3 with a heading, a superscript footnote mark, an empty marker span, a hidden footnote
      * aside, and a section containing an inline image, for reflow anchor checks on non-prose pages.
      */

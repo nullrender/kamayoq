@@ -36,6 +36,8 @@ class EpubFixturesTest {
             EpubFixtures.styled(),
             EpubFixtures.fixedColors(),
             EpubFixtures.twoScreens(),
+            EpubFixtures.shortSections(),
+            EpubFixtures.shortLastSection(),
             EpubFixtures.illustrated(),
             EpubFixtures.compiled(),
             EpubFixtures.epub2WithNcx(),
@@ -185,5 +187,28 @@ class EpubFixturesTest {
         assertContains(section, "p { color: black; }")
         assertContains(section, """id="dark-link"""")
         assertContains(section, """id="bright-link"""")
+    }
+
+    @Test
+    fun `dado o livro de seções curtas, então tem quatro seções de um parágrafo no spine e no sumário`() {
+        val entries = entriesOf(EpubFixtures.shortSections())
+        val opf = entries.text("OEBPS/content.opf")
+
+        assertEquals(4, Regex("<itemref ").findAll(opf).count())
+        assertEquals(4, Regex("<li>").findAll(entries.text("OEBPS/nav.xhtml")).count())
+        for (number in 1..4) {
+            val section = entries.text("OEBPS/s$number.xhtml")
+            assertEquals(1, Regex("<p>").findAll(section).count())
+        }
+    }
+
+    @Test
+    fun `dado o livro de última seção curta, então a penúltima tem sete parágrafos e a última tem um`() {
+        val entries = entriesOf(EpubFixtures.shortLastSection())
+        val opf = entries.text("OEBPS/content.opf")
+
+        assertEquals(2, Regex("<itemref ").findAll(opf).count())
+        assertEquals(7, Regex("<p>").findAll(entries.text("OEBPS/s1.xhtml")).count())
+        assertEquals(1, Regex("<p>").findAll(entries.text("OEBPS/s2.xhtml")).count())
     }
 }
