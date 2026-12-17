@@ -594,4 +594,6 @@
     <string name="conflict_chapter_position">%1$s · %2$s</string>
     <string name="conflict_kept_here">Continuing from this device: %1$s.</string>
     <string name="conflict_used_kavita">Continuing from Kavita: %1$s.</string>
+    <!-- Saved alternative position on the Work screen (slice 8, step 4): chapter, place and reading date. -->
+    <string name="other_position_dated">Other position: %1$s, %2$s · %3$s</string>
 </resources>

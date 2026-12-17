@@ -513,4 +513,5 @@
     <string name="conflict_chapter_position">%1$s · %2$s</string>
     <string name="conflict_kept_here">Continuando deste aparelho: %1$s.</string>
     <string name="conflict_used_kavita">Continuando do Kavita: %1$s.</string>
+    <string name="other_position_dated">Outra posição: %1$s, %2$s · %3$s</string>
 </resources>
