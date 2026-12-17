@@ -593,7 +593,9 @@ internal fun WorkScreen(
                 val place = if (other.page >= other.total) stringResource(R.string.position_end)
                 else stringResource(R.string.position_page, other.page + 1, other.total)
                 ListItem(
-                    headlineContent = { Text(stringResource(R.string.other_position, other.chapterName, place)) },
+                    headlineContent = {
+                        Text(stringResource(R.string.other_position_dated, other.chapterName, place, conflictDateText(other.at)))
+                    },
                     trailingContent = {
                         TextButton(
                             onClick = {

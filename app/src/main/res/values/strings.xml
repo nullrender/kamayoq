@@ -233,7 +233,6 @@
     <string name="moved_notice">Opened where you stopped on another device.</string>
     <string name="moved_go_back">Go back to the previous one</string>
     <string name="moved_close">Close</string>
-    <string name="other_position">Other position: %1$s, %2$s</string>
     <string name="other_position_use">Use</string>
     <!-- Work screen, a compiled novel: %s is the name of the last chapter read in the file's previous edition. -->
     <string name="edition_changed">This file changed. Your progress in the previous edition went up to “%s”.</string>

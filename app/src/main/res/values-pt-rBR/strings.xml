@@ -187,7 +187,6 @@
     <string name="moved_notice">Aberto onde você parou em outro aparelho.</string>
     <string name="moved_go_back">Voltar à anterior</string>
     <string name="moved_close">Fechar</string>
-    <string name="other_position">Outra posição: %1$s, %2$s</string>
     <string name="other_position_use">Usar</string>
     <string name="edition_changed">Este arquivo mudou. Seu progresso na edição anterior ia até “%s”.</string>
     <string name="edition_changed_plain">Este arquivo mudou.</string>

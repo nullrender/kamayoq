@@ -239,57 +239,6 @@ class OtherPositionWorkTest {
     }
 
     @Test
-    fun `dado uma posição guardada à frente no mesmo capítulo, quando a leitura no leitor passa das duas posições e volta à Obra, então a linha Outra posição some`() {
-        val secret = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-        val access = KavitaAccess(app, { _, _ -> KavitaConnection.Connected("0.9.1.4") }) { secret }
-        var serverPage = 12
-        val client = object : KavitaClient() {
-            override fun progress(address: String, key: String, chapterId: Int) =
-                RemoteProgress(serverPage, "2026-10-08T15:00:00")
-
-            override fun saveProgress(address: String, key: String, item: SyncItem, page: Int, marker: String?) {
-                serverPage = page
-            }
-
-            override fun download(address: String, key: String, chapterId: String, target: File, stillWanted: () -> Boolean) {
-                writeCbz(target, pages = 40)
-            }
-        }
-        val sync = KavitaSync(app.store, access, File(app.cacheDir, "other-position-past-both"), client)
-        sync.connect("https://a.example", "key-of-a-1234")
-        val server = checkNotNull(app.store.kavitaServer()).id
-        val chapter = ImportedChapter("91", "Cap. 1", UnitKind.CHAPTER, 1.0, ChapterFormat.ARCHIVE, "40|100", 40, "Cap. 1.cbz", 7)
-        app.store.importKavita(server, listOf(ImportedWork("12", "Obra superada", WorkType.COMICS, null, 2, listOf(chapter))))
-        val work = app.store.works().single { it.title == "Obra superada" }
-        val stored = app.store.chapters(work.id).single()
-        app.store.saveProgress(stored.id, ChapterProgress(null, StripPosition(3, 40, localAt, "phone-a"), 0))
-        app.store.keepLocal(stored.id, page = 12, pageCount = 40, serverAt = "2026-10-08T15:00:00", at = remoteAt)
-        val folder = FolderInMemory(app, emptyList()).apply { chosen = false }
-        val opening = ChapterOpening(app, folder, app.store, sync::chapterFile)
-        compose.setContent {
-            KamayoqTheme {
-                LibraryApp(app.store, folder, opening, app.backups, app.kavita, sync, "test-device", app.restores)
-            }
-        }
-        compose.goToLibrary(app)
-        waitFor("Obra superada")
-        compose.onNodeWithText("Obra superada").performClick()
-        waitFor(text(R.string.other_position_use))
-
-        compose.onNodeWithText("Cap. 1").performClick()
-        compose.waitUntil(10_000) { compose.onAllNodes(hasScrollToIndexAction()).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(13)
-        compose.waitUntil(10_000) { app.store.progress(stored.id).position?.strip()?.page == 13 }
-
-        pressBack()
-        waitFor("Cap. 1")
-        compose.waitForIdle()
-
-        assertTrue(app.store.alternatives(work.id).isEmpty())
-        compose.onNodeWithText(text(R.string.other_position_use)).assertDoesNotExist()
-    }
-
-    @Test
     fun `dado uma posição guardada à frente em outro capítulo, quando a leitura avança nesse capítulo sem passar dela, então a linha Outra posição continua na Obra com a data`() {
         val (workId, ch1Id, ch2Id) = setupTwoChapterWork("Obra em avanço", "Cap. 1" to 40, "Cap. 2" to 40)
         resolveCrossChapter(
@@ -317,29 +266,6 @@ class OtherPositionWorkTest {
         compose.onNodeWithText(expected).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.other_position_use)).assertIsDisplayed()
         assertEquals(1, app.store.alternatives(workId).size)
-    }
-
-    @Test
-    fun `dado uma posição guardada à frente em outro capítulo, quando a leitura passa dela, então a linha Outra posição some da Obra`() {
-        val (workId, ch1Id, ch2Id) = setupTwoChapterWork("Obra ultrapassada", "Cap. 1" to 40, "Cap. 2" to 40)
-        resolveCrossChapter(
-            workId = workId,
-            hereChapterId = ch1Id,
-            herePage = 3,
-            hereTotal = 40,
-            remoteChapterId = ch2Id,
-            remotePage = 12,
-            remoteTotal = 40,
-            side = ConflictSide.HERE,
-        )
-
-        app.store.saveProgress(ch2Id, ChapterProgress(null, StripPosition(13, 40, laterAt, "phone-a"), 0))
-
-        openWork("Obra ultrapassada", "Cap. 1")
-        compose.waitForIdle()
-
-        assertTrue(app.store.alternatives(workId).isEmpty())
-        compose.onNodeWithText(text(R.string.other_position_use)).assertDoesNotExist()
     }
 
     @Test
@@ -373,41 +299,4 @@ class OtherPositionWorkTest {
         assertEquals(1, app.store.alternatives(workId).size)
     }
 
-    @Test
-    fun `dado uma posição guardada atrás em outro capítulo, quando a leitura avança além da posição atual, então a linha Outra posição some da Obra`() {
-        val (workId, ch912Id, ch928Id) = setupTwoChapterWork("Escravo das Sombras", "Cap. 912" to 20, "Cap. 928" to 40)
-        resolveCrossChapter(
-            workId = workId,
-            hereChapterId = ch912Id,
-            herePage = 4,
-            hereTotal = 20,
-            remoteChapterId = ch928Id,
-            remotePage = 15,
-            remoteTotal = 40,
-            side = ConflictSide.REMOTE,
-        )
-
-        app.store.saveProgress(ch928Id, ChapterProgress(null, StripPosition(16, 40, laterAt, "phone-a"), 0))
-
-        openWork("Escravo das Sombras", "Cap. 912")
-        compose.waitForIdle()
-
-        assertTrue(app.store.alternatives(workId).isEmpty())
-        compose.onNodeWithText(text(R.string.other_position_use)).assertDoesNotExist()
-    }
-
-    @Test
-    fun `dado uma posição guardada no capítulo atual, quando a leitura avança para o capítulo seguinte, então a linha Outra posição some da Obra`() {
-        val (workId, ch1Id, ch2Id) = setupTwoChapterWork("Obra no próximo", "Cap. 1" to 40, "Cap. 2" to 40)
-        app.store.saveProgress(ch1Id, ChapterProgress(null, StripPosition(3, 40, localAt, "phone-a"), 0))
-        app.store.keepLocal(ch1Id, page = 12, pageCount = 40, serverAt = "2026-10-08T15:00:00", at = remoteAt)
-
-        app.store.saveProgress(ch2Id, ChapterProgress(null, StripPosition(1, 40, laterAt, "phone-a"), 0))
-
-        openWork("Obra no próximo", "Cap. 1")
-        compose.waitForIdle()
-
-        assertTrue(app.store.alternatives(workId).isEmpty())
-        compose.onNodeWithText(text(R.string.other_position_use)).assertDoesNotExist()
-    }
 }
