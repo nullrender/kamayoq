@@ -771,6 +771,16 @@ fun LibraryApp(
             }
         }
         else -> {
+            val dismissDisconnectKavita: () -> Unit = {
+                confirmingDisconnect = false
+                deleteWorksOnDisconnect = false
+                disconnectSummary = null
+            }
+            val dismissStopWatchingFolder: () -> Unit = {
+                confirmingStopFolder = false
+                deleteProgressOnStopFolder = false
+                stopFolderSummary = null
+            }
             // Back from the Library or Settings goes to Home, the place the app opens on.
             BackHandler(enabled = tab != AppTab.HOME) { tab = AppTab.HOME }
             // Back closes the search first, as it closes a sheet (AGENTS.md).
@@ -778,6 +788,17 @@ fun LibraryApp(
                 searching = false
                 query = ""
                 listToRestore = true
+            }
+            // Back closes an open panel or confirmation in Settings first, keeping Settings open (AGENTS.md).
+            BackHandler(enabled = tab == AppTab.SETTINGS && (showTextSettings || showImageSettings)) {
+                showTextSettings = false
+                showImageSettings = false
+            }
+            BackHandler(enabled = tab == AppTab.SETTINGS && confirmingDisconnect) {
+                if (!disconnectingKavita) dismissDisconnectKavita()
+            }
+            BackHandler(enabled = tab == AppTab.SETTINGS && confirmingStopFolder) {
+                if (!stoppingFolder) dismissStopWatchingFolder()
             }
             // After the screen has the whole list again, not before: scrolling the list of results
             // would stop at its last one.
@@ -853,11 +874,7 @@ fun LibraryApp(
                                 },
                                 onDeleteWorksChange = { deleteWorksOnDisconnect = it },
                                 onConfirmDisconnectKavita = { disconnectKavita(deleteWorksOnDisconnect) },
-                                onDismissDisconnectKavita = {
-                                    confirmingDisconnect = false
-                                    deleteWorksOnDisconnect = false
-                                    disconnectSummary = null
-                                },
+                                onDismissDisconnectKavita = dismissDisconnectKavita,
                                 folderName = folderName,
                                 folderAccessLost = accessLost,
                                 folderAccessRefused = accessRefused,
@@ -884,11 +901,7 @@ fun LibraryApp(
                                 },
                                 onDeleteProgressOnStopFolderChange = { deleteProgressOnStopFolder = it },
                                 onConfirmStopWatchingFolder = { stopWatchingFolder(deleteProgressOnStopFolder) },
-                                onDismissStopWatchingFolder = {
-                                    confirmingStopFolder = false
-                                    deleteProgressOnStopFolder = false
-                                    stopFolderSummary = null
-                                },
+                                onDismissStopWatchingFolder = dismissStopWatchingFolder,
                                 textLook = generalTextLook,
                                 imageMode = generalImageMode,
                                 onOpenTextSettings = {
