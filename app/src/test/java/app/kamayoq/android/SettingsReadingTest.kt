@@ -303,7 +303,8 @@ class SettingsReadingTest {
 
         pressBack()
         waitUntilGone(text(R.string.reader_panel_title))
-        compose.onNodeWithText(text(R.string.settings_title)).assertExists()
+        // The tab below is also called Settings: the screen's own title is the heading.
+        compose.onNode(hasText(text(R.string.settings_title)) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).assertExists()
         compose.onNode(hasText(text(R.string.nav_settings)) and isSelectable()).assertIsSelected()
         val updatedSummary = text(R.string.settings_text_reader_summary, "EB Garamond", 19, text(R.string.reader_theme_sepia))
         scrollTo(hasText(updatedSummary))
@@ -403,7 +404,8 @@ class SettingsReadingTest {
 
         pressBack()
         waitUntilGone(text(R.string.reader_image_note_all))
-        compose.onNodeWithText(text(R.string.settings_title)).assertExists()
+        // The tab below is also called Settings: the screen's own title is the heading.
+        compose.onNode(hasText(text(R.string.settings_title)) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).assertExists()
         compose.onNode(hasText(text(R.string.nav_settings)) and isSelectable()).assertIsSelected()
         val updatedSummary = text(R.string.settings_image_reader_summary, text(R.string.reader_image_mode_ltr))
         scrollTo(hasText(updatedSummary))
