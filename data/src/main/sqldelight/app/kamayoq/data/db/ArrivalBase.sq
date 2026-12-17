@@ -21,3 +21,6 @@ DELETE FROM arrival_base;
 
 forgetOrigin:
 DELETE FROM arrival_base WHERE origin = ?;
+
+forgetSource:
+DELETE FROM arrival_base WHERE origin = ? AND source = ?;

@@ -51,3 +51,26 @@ WHERE chapter_id IN (
     JOIN work_version ON work_version.id = chapter.version_id
     WHERE work_version.origin = ?
 );
+
+deleteSource:
+DELETE FROM chapter_progress
+WHERE chapter_id IN (
+    SELECT chapter.id
+    FROM chapter
+    JOIN work_version ON work_version.id = chapter.version_id
+    WHERE work_version.origin = ? AND work_version.source = ?
+);
+
+-- Only rows that still hold real progress: unmarking a read chapter leaves a row with all fields empty.
+localChaptersWithProgressOfSources:
+SELECT count(*)
+FROM chapter_progress
+JOIN chapter ON chapter.id = chapter_progress.chapter_id
+JOIN work_version ON work_version.id = chapter.version_id
+WHERE work_version.origin = 'local'
+    AND work_version.source IN ?
+    AND (
+        chapter_progress.read_at IS NOT NULL
+        OR chapter_progress.position_page IS NOT NULL
+        OR chapter_progress.complete_reads > 0
+    );

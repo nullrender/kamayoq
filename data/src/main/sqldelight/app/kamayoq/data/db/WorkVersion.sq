@@ -74,10 +74,43 @@ restore:
 INSERT INTO work_version (id, work_id, origin, source, path, present, sort_index, remote_library_id)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?);
 
--- The restored local versions waiting for a folder: the first one read takes them over
--- (docs/decisions/backup-restore-2026-11-18.md, choice 5).
-adoptRestored:
-UPDATE work_version SET source = ? WHERE origin = 'local' AND source = ?;
+-- Local versions waiting for a folder (restored from a backup, or detached from this same folder):
+-- adopted only for paths the folder address does not already hold.
+adoptWaiting:
+UPDATE work_version
+SET source = :source
+WHERE origin = 'local' AND source = :waiting
+    AND NOT EXISTS (
+        SELECT 1 FROM work_version AS existing
+        WHERE existing.origin = 'local' AND existing.source = :source AND existing.path = work_version.path
+    );
+
+-- Detached local versions kept after stopping to watch another folder, ready for single-candidate adoption by path.
+detachedLocalVersions:
+SELECT id, work_id, present, path
+FROM work_version
+WHERE origin = 'local' AND present = 0 AND source LIKE 'detached:%';
+
+-- Currently watched local folder address(es): excludes restored and detached waiting markers.
+presentWatchedLocalSources:
+SELECT DISTINCT source
+FROM work_version
+WHERE origin = 'local'
+    AND present = 1
+    AND source <> 'restored'
+    AND source NOT LIKE 'restored:%'
+    AND source NOT LIKE 'detached:%';
+
+presentLocalWorkCountOfSources:
+SELECT count(DISTINCT work_id)
+FROM work_version
+WHERE origin = 'local' AND present = 1 AND source IN ?;
+
+-- Marks all versions of one local folder absent and remembers which folder they came from.
+detachLocalSource:
+UPDATE work_version
+SET present = 0, source = :detachedSource
+WHERE origin = 'local' AND source = :source;
 
 -- Kavita versions kept after disconnecting, ready to be adopted if the same account comes back.
 disconnectedKavita:
@@ -121,3 +154,6 @@ WHERE origin = 'kavita' AND source NOT LIKE 'disconnected:%';
 
 deleteOrigin:
 DELETE FROM work_version WHERE origin = ?;
+
+deleteSource:
+DELETE FROM work_version WHERE origin = ? AND source = ?;

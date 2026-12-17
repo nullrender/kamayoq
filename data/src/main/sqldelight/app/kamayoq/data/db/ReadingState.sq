@@ -44,6 +44,16 @@ WHERE mark_chapter_id IN (
     WHERE work_version.origin = ?
 );
 
+clearMarkForSource:
+UPDATE reading_state
+SET mark_chapter_id = NULL, mark_fraction = NULL
+WHERE mark_chapter_id IN (
+    SELECT chapter.id
+    FROM chapter
+    JOIN work_version ON work_version.id = chapter.version_id
+    WHERE work_version.origin = ? AND work_version.source = ?
+);
+
 deleteOrphaned:
 DELETE FROM reading_state
 WHERE work_id NOT IN (SELECT work_id FROM work_version);

@@ -404,18 +404,46 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
     ) {
         database.transaction {
             if (!stillChosen()) return@transaction
-            // A restored library waits for its folder: the first one read takes it over, so its works
-            // meet the folder's by path below (docs/decisions/backup-restore-2026-11-18.md, choice 5).
-            database.workVersionQueries.adoptRestored(source, RESTORED)
+            // A restored library waits for the first folder read (docs/decisions/backup-restore-2026-11-18.md,
+            // choice 5). Works detached from this exact folder address return to it as a whole.
+            database.workVersionQueries.adoptWaiting(source, RESTORED)
+            database.workVersionQueries.adoptWaiting(source, detachedSource(source))
             // The first reading of a folder is its zero mark: what it brings is the Library as it was.
             val arrival = at.takeIf { database.arrivalBaseQueries.isKnown(LOCAL, source, 0L).executeAsOne() }
             database.arrivalBaseQueries.know(LOCAL, source, 0L)
+            val storedInSource = database.workVersionQueries.versionsOfSource(LOCAL, source).executeAsList()
             val findVersion = PathMatch(
-                database.workVersionQueries.versionsOfSource(LOCAL, source).executeAsList(),
+                storedInSource,
                 library.works.map { it.path },
             ) { it.path }
+            val matchedInSource = library.works.map { findVersion.of(it.path) }
+            // Only works this folder actually lists and does not already hold can adopt a detached
+            // version from another folder address, and only when that path has a single detached candidate.
+            val existingPaths = storedInSource.map { it.path }.toSet()
+            val detachedByPath = database.workVersionQueries.detachedLocalVersions().executeAsList()
+                .groupBy { it.path }
+            val adoptedDetached = library.works.withIndex()
+                .filter { (index, _) -> matchedInSource[index] == null }
+                .groupBy { it.value.path }
+                .mapNotNull { (path, entries) ->
+                    val onlyEntry = entries.singleOrNull()
+                    val onlyCandidate = detachedByPath[path]?.singleOrNull()
+                    if (onlyEntry != null && onlyCandidate != null && path !in existingPaths) {
+                        onlyEntry.index to VersionsOfSource(
+                            onlyCandidate.id,
+                            onlyCandidate.work_id,
+                            onlyCandidate.present,
+                            onlyCandidate.path,
+                        )
+                    } else {
+                        null
+                    }
+                }
+                .toMap()
             val versionIds = library.works.mapIndexed { index, work ->
-                val version = findVersion.of(work.path)
+                val adopted = adoptedDetached[index]
+                if (adopted != null) database.workVersionQueries.adoptSource(source, adopted.id)
+                val version = matchedInSource[index] ?: adopted
                 val (versionId, workCameBack) = storeWork(source, work, index.toLong(), version, arrival)
                 // A new work is added; its chapters come with it, not into a work the person had.
                 val chapterArrival = arrival.takeIf { version != null }
@@ -524,7 +552,11 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
 
     /** The split files of [source] as stored, by path, for a reading of the folder to reuse. */
     fun splitFiles(source: String): Map<String, StoredSplit> =
-        database.chapterQueries.splitOfSource(source, RESTORED).executeAsList().groupBy { it.path }.mapValues { (_, rows) ->
+        database.chapterQueries.splitOfSource(
+            source = source,
+            detachedOfSource = detachedSource(source),
+            restored = RESTORED,
+        ).executeAsList().groupBy { it.path }.mapValues { (_, rows) ->
             // A file kept whole has one chapter with no key: it carries no division.
             StoredSplit(rows.first().stamp, rows.filter { it.toc_href.isNotEmpty() }.map { ContentsChapter(it.name, it.toc_href, volume = null) })
         }
@@ -889,22 +921,55 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
             database.workVersionQueries.detachKavita(disconnectedPrefix(accountId))
             return@transactionWithResult emptyList()
         }
-        database.progressAgreementQueries.deleteOrigin(KAVITA)
-        database.chapterProgressQueries.deleteOrigin(KAVITA)
-        database.workResumeQueries.deleteOrigin(KAVITA)
-        database.alternativePositionQueries.deleteOrigin(KAVITA)
-        database.editionOfferQueries.deleteOrigin(KAVITA)
-        // Clear reading-state marks pointing at Kavita chapters before deleting those chapters.
-        database.readingStateQueries.clearMarkForOrigin(KAVITA)
-        database.chapterQueries.deleteOrigin(KAVITA)
-        database.workVersionQueries.deleteOrigin(KAVITA)
+        deleteOriginWorks(KAVITA)
+    }
+
+    /**
+     * Deletes every stored row belonging to [origin] in foreign-key-safe order and returns the ids
+     * of the works removed. Must run inside an active transaction.
+     */
+    private fun deleteOriginWorks(origin: String): List<String> {
+        database.progressOutboxQueries.deleteOrigin(origin)
+        database.progressAgreementQueries.deleteOrigin(origin)
+        database.chapterProgressQueries.deleteOrigin(origin)
+        database.workResumeQueries.deleteOrigin(origin)
+        database.alternativePositionQueries.deleteOrigin(origin)
+        database.editionOfferQueries.deleteOrigin(origin)
+        // Clear reading-state marks pointing at this origin's chapters before deleting those chapters.
+        database.readingStateQueries.clearMarkForOrigin(origin)
+        database.chapterQueries.deleteOrigin(origin)
+        database.workVersionQueries.deleteOrigin(origin)
         val removedWorks = database.workQueries.orphanedIds().executeAsList()
         database.readingStateQueries.deleteOrphaned()
         database.workDetailsQueries.deleteOrphaned()
         database.textLookQueries.deleteOrphanedWorks()
         database.imageLookQueries.deleteOrphanedWorks()
         database.workQueries.deleteOrphaned()
-        removedWorks
+        return removedWorks
+    }
+
+    /**
+     * Deletes every stored row belonging to one [origin] and [source] in foreign-key-safe order and
+     * returns the ids of the works removed. Must run inside an active transaction.
+     */
+    private fun deleteSourceWorks(origin: String, source: String): List<String> {
+        database.progressOutboxQueries.deleteSource(origin, source)
+        database.progressAgreementQueries.deleteSource(origin, source)
+        database.chapterProgressQueries.deleteSource(origin, source)
+        database.workResumeQueries.deleteSource(origin, source)
+        database.alternativePositionQueries.deleteSource(origin, source)
+        database.editionOfferQueries.deleteSource(origin, source)
+        // Clear reading-state marks pointing at this source's chapters before deleting those chapters.
+        database.readingStateQueries.clearMarkForSource(origin, source)
+        database.chapterQueries.deleteSource(origin, source)
+        database.workVersionQueries.deleteSource(origin, source)
+        val removedWorks = database.workQueries.orphanedIds().executeAsList()
+        database.readingStateQueries.deleteOrphaned()
+        database.workDetailsQueries.deleteOrphaned()
+        database.textLookQueries.deleteOrphanedWorks()
+        database.imageLookQueries.deleteOrphanedWorks()
+        database.workQueries.deleteOrphaned()
+        return removedWorks
     }
 
     private fun storeDetails(versionId: String, details: WorkDetails) {
@@ -1007,15 +1072,42 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
         if (stillChosen()) database.workVersionQueries.markOtherSourcesAbsent(LOCAL, source)
     }
 
-    /** Counts present local works and local chapters with saved progress, for the stop-watching confirmation. */
-    fun localFolderSummary(): LocalFolderSummary = LocalFolderSummary(works = 0, chaptersWithProgress = 0)
+    /**
+     * Counts present works and chapters with saved progress in the watched folder ([source], or the
+     * currently present local folder when omitted), for the stop-watching confirmation.
+     */
+    fun localFolderSummary(source: String? = null): LocalFolderSummary = database.transactionWithResult {
+        val watched = watchedLocalSources(source)
+        if (watched.isEmpty()) return@transactionWithResult LocalFolderSummary(works = 0, chaptersWithProgress = 0)
+        LocalFolderSummary(
+            works = database.workVersionQueries.presentLocalWorkCountOfSources(watched).executeAsOne().toInt(),
+            chaptersWithProgress = database.chapterProgressQueries.localChaptersWithProgressOfSources(watched).executeAsOne().toInt(),
+        )
+    }
 
     /**
-     * Stops watching the local folder. By default local works leave the Library and Home while their
-     * progress, read marks and reading states stay stored; with [deleteProgress] true, local works
-     * and all their stored data leave too. Kavita works stay untouched.
+     * Stops watching the local folder ([source], or the currently present local folder when omitted).
+     * By default its works leave the Library and Home while their progress, read marks and reading
+     * states stay stored under a detached marker remembering this folder; with [deleteProgress] true,
+     * only this folder's works and their stored data leave. Earlier folders and Kavita stay untouched.
      */
-    fun stopWatchingFolder(deleteProgress: Boolean = false) {}
+    fun stopWatchingFolder(deleteProgress: Boolean = false, source: String? = null) = database.transaction {
+        val watched = watchedLocalSources(source)
+        for (current in watched) {
+            database.arrivalBaseQueries.forgetSource(LOCAL, current)
+            if (!deleteProgress) {
+                database.workVersionQueries.detachLocalSource(detachedSource = detachedSource(current), source = current)
+            } else {
+                deleteSourceWorks(LOCAL, current)
+            }
+        }
+    }
+
+    private fun watchedLocalSources(source: String?): List<String> = when {
+        source == null -> database.workVersionQueries.presentWatchedLocalSources().executeAsList()
+        source == RESTORED || source.startsWith("$RESTORED:") || source.startsWith(DETACHED_PREFIX) -> emptyList()
+        else -> listOf(source)
+    }
 
     /** Returns the version and whether it is coming back after its folder was gone. */
     private fun storeWork(source: String, work: Work, sortIndex: Long, existing: VersionsOfSource?, addedAt: Instant?): Pair<String, Boolean> {
@@ -1631,6 +1723,12 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
         // The source of restored local works until a folder is read: no folder address can be it,
         // as an address always has a scheme.
         private const val RESTORED = "restored"
+        // Prefix for local works kept after stopping to watch a folder: `detached:<oldSource>`.
+        // No folder address starts with this scheme, so it never collides with a real folder or
+        // with another folder's detached works, and choosing the same folder again finds them back.
+        private const val DETACHED_PREFIX = "detached:"
+
+        private fun detachedSource(source: String): String = "$DETACHED_PREFIX$source"
         // Prefix for Kavita versions kept after disconnecting: `disconnected:<accountId>:<versionId>`,
         // or `disconnected::<versionId>` when the account was unknown, so the account survives
         // without a schema change and versions never collide on (origin, source, path).

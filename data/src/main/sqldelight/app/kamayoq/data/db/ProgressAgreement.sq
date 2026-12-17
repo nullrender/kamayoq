@@ -33,3 +33,12 @@ WHERE chapter_id IN (
     JOIN work_version ON work_version.id = chapter.version_id
     WHERE work_version.origin = ?
 );
+
+deleteSource:
+DELETE FROM progress_agreement
+WHERE chapter_id IN (
+    SELECT chapter.id
+    FROM chapter
+    JOIN work_version ON work_version.id = chapter.version_id
+    WHERE work_version.origin = ? AND work_version.source = ?
+);

@@ -72,6 +72,7 @@ import app.kamayoq.data.BackupResult
 import app.kamayoq.data.HomeContent
 import app.kamayoq.data.home
 import app.kamayoq.data.LibraryStore
+import app.kamayoq.data.LocalFolderSummary
 import app.kamayoq.data.RestoreResult
 import app.kamayoq.data.StoredChapter
 import app.kamayoq.data.StoredWork
@@ -140,6 +141,11 @@ fun LibraryApp(
     var disconnectSummary by remember { mutableStateOf<KavitaDisconnectSummary?>(null) }
     var disconnectingKavita by remember { mutableStateOf(false) }
     var disconnectedOutcome by rememberSaveable { mutableStateOf<KavitaDisconnected?>(null) }
+    var confirmingStopFolder by rememberSaveable { mutableStateOf(false) }
+    var deleteProgressOnStopFolder by rememberSaveable { mutableStateOf(false) }
+    var stopFolderSummary by remember { mutableStateOf<LocalFolderSummary?>(null) }
+    var stoppingFolder by remember { mutableStateOf(false) }
+    var stoppedFolderOutcome by rememberSaveable { mutableStateOf<FolderStoppedWatching?>(null) }
     // A restore is offered only while nothing is stored (docs/decisions/backup-restore-2026-11-18.md).
     var empty by remember { mutableStateOf(false) }
     var rows by remember { mutableStateOf<List<WorkRow>?>(null) }
@@ -310,6 +316,42 @@ fun LibraryApp(
         }
     }
 
+    fun stopWatchingFolder(deleteProgress: Boolean) {
+        if (stoppingFolder) return
+        stoppingFolder = true
+        val current = tree
+        // Invalidate any folder reading already running so it writes nothing on top of this stop.
+        folder.readings.incrementAndGet()
+        scope.launch {
+            try {
+                val (loaded, isEmptyNow) = withContext(Dispatchers.IO) {
+                    val watched = current ?: folder.saved()
+                    // Commit the store change before releasing the folder permission so a database
+                    // error never leaves the folder forgotten with its works still present.
+                    store.stopWatchingFolder(deleteProgress, source = watched?.toString())
+                    folder.forget()
+                    readRows() to store.isEmpty()
+                }
+                tree = null
+                accessLost = false
+                accessRefused = false
+                scanning = false
+                scanFailed = false
+                ignored = emptyList()
+                folderName = null
+                folderBackupAt = null
+                confirmingStopFolder = false
+                deleteProgressOnStopFolder = false
+                stopFolderSummary = null
+                stoppedFolderOutcome = if (deleteProgress) FolderStoppedWatching.DELETED else FolderStoppedWatching.KEPT
+                empty = isEmptyNow
+                show(loaded)
+            } finally {
+                stoppingFolder = false
+            }
+        }
+    }
+
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { chosen ->
         if (chosen != null) {
             try {
@@ -327,6 +369,7 @@ fun LibraryApp(
             tree = chosen
             accessLost = false
             accessRefused = false
+            stoppedFolderOutcome = null
             scope.launch { refresh(chosen) }
         }
     }
@@ -402,6 +445,20 @@ fun LibraryApp(
             if (confirmingDisconnect) disconnectSummary = summary
         }
     }
+    LaunchedEffect(confirmingStopFolder, tree) {
+        val current = tree
+        if (confirmingStopFolder && current == null) {
+            // A screen recreated after stopWatchingFolder already forgot the folder must not reopen its dialog.
+            confirmingStopFolder = false
+            deleteProgressOnStopFolder = false
+            stopFolderSummary = null
+            return@LaunchedEffect
+        }
+        if (confirmingStopFolder && stopFolderSummary == null && current != null) {
+            val summary = withContext(Dispatchers.IO) { store.localFolderSummary(current.toString()) }
+            if (confirmingStopFolder) stopFolderSummary = summary
+        }
+    }
 
     LaunchedEffect(restoreResult) {
         when (val taken = restores.takeResult()) {
@@ -432,6 +489,7 @@ fun LibraryApp(
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
         foregroundCount++
         scope.launch { importKavita() }
+        if (stoppingFolder) return@LifecycleEventEffect
         val saved = tree ?: return@LifecycleEventEffect
         if (folder.canRead(saved)) scope.launch { refresh(saved) } else accessLost = true
     }
@@ -744,6 +802,24 @@ fun LibraryApp(
                             onDownloadWifiOnlyChange = { enabled ->
                                 downloads.setWifiOnly(enabled)
                                 downloadWifiOnly = enabled
+                            },
+                            stoppingFolder = stoppingFolder,
+                            stoppedFolderOutcome = stoppedFolderOutcome,
+                            stopFolderSummary = stopFolderSummary.takeIf { confirmingStopFolder },
+                            deleteProgressOnStopFolder = deleteProgressOnStopFolder,
+                            onAskStopWatchingFolder = {
+                                if (!stoppingFolder) {
+                                    deleteProgressOnStopFolder = false
+                                    stopFolderSummary = null
+                                    confirmingStopFolder = true
+                                }
+                            },
+                            onDeleteProgressOnStopFolderChange = { deleteProgressOnStopFolder = it },
+                            onConfirmStopWatchingFolder = { stopWatchingFolder(deleteProgressOnStopFolder) },
+                            onDismissStopWatchingFolder = {
+                                confirmingStopFolder = false
+                                deleteProgressOnStopFolder = false
+                                stopFolderSummary = null
                             },
                         )
                         AppTab.LIBRARY -> LibraryScreen(

@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import app.kamayoq.core.downloads.DownloadPolicy
 import app.kamayoq.data.BackupResult
 import app.kamayoq.data.HomeContent
+import app.kamayoq.data.LocalFolderSummary
 import app.kamayoq.data.StoredChapter
 import app.kamayoq.data.kavita.KavitaDisconnectSummary
 import java.time.Instant
@@ -60,6 +61,9 @@ internal fun backupDateText(at: Instant, zone: ZoneId = ZoneId.systemDefault()):
 
 /** Outcome of disconnecting Kavita, kept across rotation for the result notice in Settings. */
 internal enum class KavitaDisconnected { KEPT, DELETED }
+
+/** Outcome of stopping to watch the local folder, kept across rotation for the result notice in Settings. */
+internal enum class FolderStoppedWatching { KEPT, DELETED }
 
 /**
  * Settings as far as the first slice goes: the folder, Kavita and the backup, out of the Library's
@@ -96,6 +100,14 @@ internal fun SettingsScreen(
     onOpenAbout: () -> Unit = {},
     downloadWifiOnly: Boolean = DownloadPolicy.DEFAULT_WIFI_ONLY,
     onDownloadWifiOnlyChange: (Boolean) -> Unit = {},
+    stoppingFolder: Boolean = false,
+    stoppedFolderOutcome: FolderStoppedWatching? = null,
+    stopFolderSummary: LocalFolderSummary? = null,
+    deleteProgressOnStopFolder: Boolean = false,
+    onAskStopWatchingFolder: () -> Unit = {},
+    onDeleteProgressOnStopFolderChange: (Boolean) -> Unit = {},
+    onConfirmStopWatchingFolder: () -> Unit = {},
+    onDismissStopWatchingFolder: () -> Unit = {},
 ) {
     disconnectSummary?.let { summary ->
         KavitaDisconnectDialog(
@@ -105,6 +117,16 @@ internal fun SettingsScreen(
             onDeleteWorksChange = onDeleteWorksChange,
             onConfirm = onConfirmDisconnectKavita,
             onDismiss = onDismissDisconnectKavita,
+        )
+    }
+    stopFolderSummary?.let { summary ->
+        StopWatchingFolderDialog(
+            summary = summary,
+            deleteProgress = deleteProgressOnStopFolder,
+            stopping = stoppingFolder,
+            onDeleteProgressChange = onDeleteProgressOnStopFolderChange,
+            onConfirm = onConfirmStopWatchingFolder,
+            onDismiss = onDismissStopWatchingFolder,
         )
     }
     Column(
@@ -150,8 +172,28 @@ internal fun SettingsScreen(
                     color = if (folderError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            OutlinedButton(onClick = onChooseFolder) {
+            OutlinedButton(onClick = onChooseFolder, enabled = !stoppingFolder) {
                 Text(stringResource(if (hasFolder) R.string.change_folder else R.string.choose_folder))
+            }
+            if (hasFolder) {
+                TextButton(
+                    onClick = onAskStopWatchingFolder,
+                    enabled = !stoppingFolder,
+                    modifier = Modifier.sizeIn(minHeight = 48.dp),
+                ) {
+                    Text(stringResource(R.string.folder_stop_watching))
+                }
+            }
+            stoppedFolderOutcome?.let { outcome ->
+                // No Undo: releasing the folder permission or deleting local progress cannot be reverted by itself.
+                Text(
+                    stringResource(
+                        if (outcome == FolderStoppedWatching.DELETED) R.string.folder_stopped_watching_deleted
+                        else R.string.folder_stopped_watching_kept,
+                    ),
+                    modifier = Modifier.announced(),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
             }
         }
         Group(R.string.settings_kavita) {
@@ -328,6 +370,103 @@ private fun KavitaDisconnectDialog(
                 modifier = Modifier.sizeIn(minHeight = 48.dp),
             ) {
                 Text(stringResource(R.string.kavita_disconnect_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun StopWatchingFolderDialog(
+    summary: LocalFolderSummary,
+    deleteProgress: Boolean,
+    stopping: Boolean,
+    onDeleteProgressChange: (Boolean) -> Unit,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = { if (!stopping) onDismiss() },
+        title = { Text(stringResource(R.string.folder_stop_watching_title)) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (summary.works == 0) {
+                    Text(stringResource(R.string.folder_stop_watching_no_works))
+                } else {
+                    Text(pluralStringResource(R.plurals.folder_stop_watching_works, summary.works, summary.works))
+                }
+                if (!deleteProgress) {
+                    if (summary.chaptersWithProgress > 0) {
+                        Text(
+                            pluralStringResource(
+                                R.plurals.folder_stop_watching_keeps_progress_chapters,
+                                summary.chaptersWithProgress,
+                                summary.chaptersWithProgress,
+                            ),
+                        )
+                    } else {
+                        Text(stringResource(R.string.folder_stop_watching_keeps_progress))
+                    }
+                } else {
+                    if (summary.chaptersWithProgress > 0) {
+                        Text(
+                            pluralStringResource(
+                                R.plurals.folder_stop_watching_deletes_progress_chapters,
+                                summary.chaptersWithProgress,
+                                summary.chaptersWithProgress,
+                            ),
+                        )
+                    } else {
+                        Text(stringResource(R.string.folder_stop_watching_deletes_progress))
+                    }
+                }
+                Text(stringResource(R.string.folder_stop_watching_files_stay))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .toggleable(
+                            value = deleteProgress,
+                            enabled = !stopping,
+                            role = Role.Checkbox,
+                            onValueChange = onDeleteProgressChange,
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    // The whole row is the control: TalkBack reads one checkbox with its label and a 48 dp target.
+                    Checkbox(checked = deleteProgress, onCheckedChange = null, enabled = !stopping)
+                    Text(stringResource(R.string.folder_stop_watching_delete_choice))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onConfirm,
+                enabled = !stopping,
+                modifier = Modifier.sizeIn(minHeight = 48.dp),
+            ) {
+                val label = stringResource(
+                    if (deleteProgress) R.string.folder_stop_watching_confirm_delete
+                    else R.string.folder_stop_watching_confirm,
+                )
+                // Error color only when deleting progress: keeping progress is reversible by picking the folder again.
+                if (deleteProgress) {
+                    Text(label, color = MaterialTheme.colorScheme.error)
+                } else {
+                    Text(label)
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !stopping,
+                modifier = Modifier.sizeIn(minHeight = 48.dp),
+            ) {
+                Text(stringResource(R.string.folder_stop_watching_cancel))
             }
         },
     )

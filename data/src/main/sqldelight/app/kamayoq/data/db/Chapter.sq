@@ -75,13 +75,46 @@ repoint:
 UPDATE chapter SET replaced_by = ? WHERE replaced_by = ?;
 
 -- What a reading of the folder may reuse instead of opening each EPUB again. Also what is gone from
--- the folder: a file that comes back and cannot be read keeps the chapters it had. The second
--- source is the restored library still waiting for its folder, taken over only by the import.
+-- the folder: a file that comes back and cannot be read keeps the chapters it had. Versions waiting
+-- for a folder (restored from a backup, detached from this same folder, or a unique detached version
+-- from another folder) are included only for paths the folder address does not already hold, matching
+-- importLocal.
 splitOfSource:
 SELECT chapter.path, chapter.name, chapter.toc_href, chapter.stamp
 FROM chapter
 JOIN work_version ON work_version.id = chapter.version_id
-WHERE work_version.origin = 'local' AND work_version.source IN (?, ?)
+WHERE work_version.origin = 'local'
+    AND (
+        work_version.source = :source
+        OR (
+            work_version.source = :detachedOfSource
+            AND NOT EXISTS (
+                SELECT 1 FROM work_version AS existing
+                WHERE existing.origin = 'local' AND existing.source = :source AND existing.path = work_version.path
+            )
+        )
+        OR (
+            work_version.source = :restored
+            AND NOT EXISTS (
+                SELECT 1 FROM work_version AS existing
+                WHERE existing.origin = 'local' AND existing.source IN (:source, :detachedOfSource) AND existing.path = work_version.path
+            )
+        )
+        OR (
+            work_version.present = 0
+            AND work_version.source LIKE 'detached:%'
+            AND work_version.source <> :detachedOfSource
+            AND NOT EXISTS (
+                SELECT 1 FROM work_version AS existing
+                WHERE existing.origin = 'local' AND existing.source IN (:source, :detachedOfSource, :restored) AND existing.path = work_version.path
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM work_version AS other
+                WHERE other.origin = 'local' AND other.present = 0 AND other.source LIKE 'detached:%'
+                    AND other.path = work_version.path AND other.id <> work_version.id
+            )
+        )
+    )
     AND chapter.replaced_by IS NULL AND chapter.format = 'EPUB'
 ORDER BY work_version.sort_index, chapter.sort_index, chapter.rowid;
 
@@ -244,3 +277,7 @@ WHERE work_version.work_id = ? AND chapter.arrived_at IS NOT NULL AND chapter.re
 deleteOrigin:
 DELETE FROM chapter
 WHERE version_id IN (SELECT id FROM work_version WHERE origin = ?);
+
+deleteSource:
+DELETE FROM chapter
+WHERE version_id IN (SELECT id FROM work_version WHERE origin = ? AND source = ?);

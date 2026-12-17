@@ -39,3 +39,7 @@ ORDER BY alternative_position.reason;
 deleteOrigin:
 DELETE FROM alternative_position
 WHERE version_id IN (SELECT id FROM work_version WHERE origin = ?);
+
+deleteSource:
+DELETE FROM alternative_position
+WHERE version_id IN (SELECT id FROM work_version WHERE origin = ? AND source = ?);

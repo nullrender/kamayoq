@@ -53,13 +53,24 @@ open class ChosenFolder(private val context: Context) {
     }
 
     /** Stops remembering the chosen folder and gives back its persisted permission. */
-    open fun forget() {}
+    open fun forget() {
+        val previous = saved()
+        preferences.edit().remove(KEY_TREE).apply()
+        if (previous != null) {
+            try {
+                release(previous)
+            } catch (_: SecurityException) {
+                // Android may have already revoked the permission; the folder still stops being remembered.
+            }
+        }
+    }
 
     /** Gives back exactly what was kept of a folder no longer chosen. */
     private fun release(tree: Uri) {
         val kept = resolver.persistedUriPermissions.firstOrNull { it.uri == tree } ?: return
-        val access = if (kept.isWritePermission) FolderAccess.READ_WRITE else FolderAccess.READ
-        resolver.releasePersistableUriPermission(tree, flagsOf(access))
+        val flags = (if (kept.isReadPermission) Intent.FLAG_GRANT_READ_URI_PERMISSION else 0) or
+            (if (kept.isWritePermission) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)
+        if (flags != 0) resolver.releasePersistableUriPermission(tree, flags)
     }
 
     private fun flagsOf(access: FolderAccess): Int = when (access) {
