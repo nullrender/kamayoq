@@ -2,6 +2,7 @@ package app.kamayoq.android
 
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedDispatcherOwner
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
@@ -24,11 +25,14 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import app.kamayoq.core.kavita.ImportedChapter
 import app.kamayoq.core.kavita.ImportedWork
 import app.kamayoq.core.kavita.KavitaConnection
+import app.kamayoq.core.kavita.RemoteLibrary
 import app.kamayoq.core.kavita.RemoteProgress
 import app.kamayoq.core.library.ChapterFormat
 import app.kamayoq.core.library.UnitKind
@@ -80,8 +84,20 @@ class ConflictSheetTest {
     private fun waitFor(label: String, timeoutMs: Long = 30_000) =
         compose.waitUntil(timeoutMs) { compose.onAllNodes(hasText(label)).fetchSemanticsNodes().isNotEmpty() }
 
+    private fun waitForDescription(description: String, timeoutMs: Long = 30_000) =
+        compose.waitUntil(timeoutMs) { compose.onAllNodes(hasContentDescription(description)).fetchSemanticsNodes().isNotEmpty() }
+
     private fun waitUntilGone(label: String, timeoutMs: Long = 10_000) =
         compose.waitUntil(timeoutMs) { compose.onAllNodes(hasText(label)).fetchSemanticsNodes().isEmpty() }
+
+    private fun showReaderControls() {
+        val label = text(R.string.reader_show_controls)
+        compose.onNode(
+            SemanticsMatcher("has the action '$label'") {
+                it.config.getOrElseNullable(SemanticsActions.OnClick) { null }?.label == label
+            },
+        ).performSemanticsAction(SemanticsActions.OnClick)
+    }
 
     private fun tap(matcher: SemanticsMatcher) {
         if (compose.onAllNodes(matcher and hasAnyAncestor(hasScrollAction())).fetchSemanticsNodes().isNotEmpty()) {
@@ -982,5 +998,227 @@ class ConflictSheetTest {
         }
         assertFalse(app.store.alternatives(workId).any { it.reason == LibraryStore.PREVIOUS })
         waitFor(text(R.string.conflict_where_to_continue))
+    }
+
+    // Slice 8, step 7: tapping either disputed chapter in the Work list opens the conflict sheet before the reader.
+
+    @Test
+    fun `dado um conflito entre capítulos na Obra, quando toco no capítulo deste aparelho na lista, então abre a folha do conflito antes do leitor e Decidir depois mantém o conflito`() {
+        val (workId, ch3Id, ch1430Id) = setupWorkCrossChapterConflict()
+
+        waitFor(text(R.string.conflict_where_to_continue), timeoutMs = 5_000)
+        val chapterRow = hasText("Cap. 3") and hasClickAction()
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(chapterRow)
+        compose.onNode(chapterRow).performClick()
+
+        waitFor(text(R.string.conflict_title), timeoutMs = 5_000)
+        compose.onNodeWithText(text(R.string.reader_opening)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.reader_download_failed)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.reader_missing)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.reader_failed)).assertDoesNotExist()
+
+        val herePlace = text(R.string.conflict_chapter_position, "Cap. 3", text(R.string.position_page, 5, 20))
+        val remotePlace = text(R.string.conflict_chapter_position, "Cap. 1430", text(R.string.position_page, 20, 40))
+        compose.onNode(optionCard(R.string.conflict_side_here))
+            .assertIsNotSelected()
+            .assert(hasText(herePlace, substring = true))
+            .assert(hasText(conflictDateText(localAt), substring = true))
+            .assert(hasText(text(R.string.conflict_device_this), substring = true))
+            .assert(hasText(text(R.string.conflict_badge_recent), substring = true))
+        compose.onNode(optionCard(R.string.conflict_side_kavita))
+            .assertIsNotSelected()
+            .assert(hasText(remotePlace, substring = true))
+            .assert(hasText(conflictDateText(remoteAt), substring = true))
+            .assert(hasText(text(R.string.conflict_device_other), substring = true))
+            .assert(hasText(text(R.string.conflict_badge_ahead), substring = true))
+        compose.onNodeWithText(text(R.string.conflict_choose_position)).assertIsNotEnabled()
+
+        tapText(text(R.string.conflict_decide_later))
+        waitUntilGone(text(R.string.conflict_decide_later))
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(text(R.string.conflict_where_to_continue)))
+        compose.onNodeWithText(text(R.string.conflict_where_to_continue)).assertIsDisplayed()
+        assertEquals(ch3Id, app.store.resumeChapter(workId)?.id)
+        assertTrue(app.store.alternatives(workId).any { it.reason == LibraryStore.CONFLICT && it.chapterId == ch1430Id })
+    }
+
+    @Test
+    fun `dado um conflito entre capítulos na Obra, quando toco no capítulo do Kavita na lista, então abre a folha do conflito antes do leitor e Decidir depois mantém o conflito`() {
+        val (workId, ch3Id, ch1430Id) = setupWorkCrossChapterConflict()
+
+        waitFor(text(R.string.conflict_where_to_continue), timeoutMs = 5_000)
+        val chapterRow = hasText("Cap. 1430") and hasClickAction()
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(chapterRow)
+        compose.onNode(chapterRow).performClick()
+
+        waitFor(text(R.string.conflict_title), timeoutMs = 5_000)
+        compose.onNodeWithText(text(R.string.reader_opening)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.reader_download_failed)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.reader_missing)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.reader_failed)).assertDoesNotExist()
+
+        val herePlace = text(R.string.conflict_chapter_position, "Cap. 3", text(R.string.position_page, 5, 20))
+        val remotePlace = text(R.string.conflict_chapter_position, "Cap. 1430", text(R.string.position_page, 20, 40))
+        compose.onNode(optionCard(R.string.conflict_side_here))
+            .assertIsNotSelected()
+            .assert(hasText(herePlace, substring = true))
+            .assert(hasText(conflictDateText(localAt), substring = true))
+            .assert(hasText(text(R.string.conflict_device_this), substring = true))
+            .assert(hasText(text(R.string.conflict_badge_recent), substring = true))
+        compose.onNode(optionCard(R.string.conflict_side_kavita))
+            .assertIsNotSelected()
+            .assert(hasText(remotePlace, substring = true))
+            .assert(hasText(conflictDateText(remoteAt), substring = true))
+            .assert(hasText(text(R.string.conflict_device_other), substring = true))
+            .assert(hasText(text(R.string.conflict_badge_ahead), substring = true))
+        compose.onNodeWithText(text(R.string.conflict_choose_position)).assertIsNotEnabled()
+
+        tapText(text(R.string.conflict_decide_later))
+        waitUntilGone(text(R.string.conflict_decide_later))
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(text(R.string.conflict_where_to_continue)))
+        compose.onNodeWithText(text(R.string.conflict_where_to_continue)).assertIsDisplayed()
+        assertEquals(ch3Id, app.store.resumeChapter(workId)?.id)
+        assertTrue(app.store.alternatives(workId).any { it.reason == LibraryStore.CONFLICT && it.chapterId == ch1430Id })
+    }
+
+    private data class WorkCrossChapterSetup(
+        val workId: String,
+        val hereChapterId: String,
+        val remoteChapterId: String,
+    )
+
+    private fun setupReadableWorkCrossChapterConflict(cacheName: String): WorkCrossChapterSetup {
+        val secret = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val access = KavitaAccess(app, { _, _ -> KavitaConnection.Connected("0.9.1.4") }) { secret }
+        val pagesByRemoteId = mapOf("92" to 30, "93" to 20, "94" to 40)
+        val client = object : KavitaClient() {
+            // Failing the library listing leaves the pre-imported work untouched on start.
+            override fun libraries(address: String, key: String): List<RemoteLibrary> =
+                throw IOException("No network")
+
+            // Offline progress check lets the chosen chapter open without triggering a same-chapter conflict.
+            override fun progress(address: String, key: String, chapterId: Int): RemoteProgress =
+                throw IOException("No network")
+
+            override fun download(address: String, key: String, chapterId: String, target: File, stillWanted: () -> Boolean) {
+                writeCbz(target, pages = pagesByRemoteId[chapterId] ?: 30)
+            }
+        }
+        val sync = KavitaSync(app.store, access, File(app.cacheDir, cacheName), client)
+        sync.connect("https://a.example", "key-of-a-1234")
+        val server = checkNotNull(app.store.kavitaServer()).id
+        val chapters = listOf(
+            ImportedChapter("92", "Cap. 1", UnitKind.CHAPTER, 1.0, ChapterFormat.ARCHIVE, "30|100", 30, "Cap. 1.cbz", 7),
+            ImportedChapter("93", "Cap. 3", UnitKind.CHAPTER, 3.0, ChapterFormat.ARCHIVE, "20|100", 20, "Cap. 3.cbz", 7),
+            ImportedChapter("94", "Cap. 1430", UnitKind.CHAPTER, 1430.0, ChapterFormat.ARCHIVE, "40|100", 40, "Cap. 1430.cbz", 7),
+        )
+        app.store.importKavita(
+            server,
+            listOf(ImportedWork("12", "Release That Witch", WorkType.COMICS, null, 2, chapters)),
+        )
+        val work = app.store.works().single { it.title == "Release That Witch" }
+        val (_, ch3, ch1430) = app.store.chapters(work.id)
+        app.store.saveProgress(ch3.id, ChapterProgress(null, StripPosition(4, 20, localAt, "phone-a"), 0))
+        val before = app.store.resumeOf(ch3.id)
+        // Kavita stopped mid-chapter (not at the end), so Continue lands on Cap. 1430 by the 20/11 rule.
+        app.store.adoptRemote(ch1430.id, 19, 40, "2026-10-08T15:00:00", remoteAt, LibraryStore.PREVIOUS, moveResume = false)
+        app.store.settleResume(ch1430.id, localMoved = true, before = before)
+        val folder = FolderInMemory(app, emptyList()).apply { chosen = false }
+        val opening = ChapterOpening(app, folder, app.store, sync::chapterFile)
+        compose.setContent {
+            KamayoqTheme {
+                LibraryApp(app.store, folder, opening, app.backups, app.kavita, sync, "test-device", app.restores)
+            }
+        }
+        compose.goToLibrary(app)
+        waitFor(text(R.string.section_comics))
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Release That Witch"))
+        compose.onNodeWithText("Release That Witch").performClick()
+        return WorkCrossChapterSetup(work.id, ch3.id, ch1430.id)
+    }
+
+    @Test
+    fun `dado um conflito entre capítulos na Obra, quando toco num terceiro capítulo fora da disputa, então o leitor abre direto nele e ao voltar o conflito continua em Onde continuar`() {
+        val setup = setupReadableWorkCrossChapterConflict("work-conflict-third-chapter")
+
+        waitFor(text(R.string.conflict_where_to_continue), timeoutMs = 5_000)
+        val thirdRow = hasText("Cap. 1") and hasClickAction()
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(thirdRow)
+        compose.onNode(thirdRow).performClick()
+
+        waitForDescription(text(R.string.reader_page_label, 1, 30))
+        compose.onNodeWithText(text(R.string.conflict_title)).assertDoesNotExist()
+        showReaderControls()
+        waitFor("Release That Witch · Cap. 1", timeoutMs = 5_000)
+
+        pressBack()
+
+        waitUntilGone("Release That Witch · Cap. 1")
+        waitFor(text(R.string.back), timeoutMs = 5_000)
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(text(R.string.conflict_where_to_continue)))
+        compose.onNodeWithText(text(R.string.conflict_where_to_continue)).assertIsDisplayed()
+        assertEquals(setup.hereChapterId, app.store.resumeChapter(setup.workId)?.id)
+        assertTrue(app.store.alternatives(setup.workId).any { it.reason == LibraryStore.CONFLICT && it.chapterId == setup.remoteChapterId })
+    }
+
+    @Test
+    fun `dado um conflito entre capítulos na Obra, quando toco no capítulo deste aparelho na lista e escolho No Kavita, então o leitor abre no capítulo do Kavita com o aviso de Desfazer`() {
+        val setup = setupReadableWorkCrossChapterConflict("work-conflict-tap-choose-kavita")
+
+        waitFor(text(R.string.conflict_where_to_continue), timeoutMs = 5_000)
+        val chapterRow = hasText("Cap. 3") and hasClickAction()
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(chapterRow)
+        compose.onNode(chapterRow).performClick()
+
+        waitFor(text(R.string.conflict_title), timeoutMs = 5_000)
+        tap(optionCard(R.string.conflict_side_kavita))
+        compose.onNodeWithText(text(R.string.conflict_continue_here)).assertIsEnabled()
+        tapText(text(R.string.conflict_continue_here))
+
+        compose.waitUntil(10_000) { app.store.resumeChapter(setup.workId)?.id == setup.remoteChapterId }
+        waitUntilGone(text(R.string.conflict_continue_here))
+        assertFalse(app.store.alternatives(setup.workId).any { it.reason == LibraryStore.CONFLICT })
+        assertTrue(app.store.alternatives(setup.workId).any { it.reason == LibraryStore.PREVIOUS && it.chapterId == setup.hereChapterId && it.page == 4 })
+
+        waitForDescription(text(R.string.reader_page_label, 20, 40))
+        val remotePlace = text(R.string.conflict_chapter_position, "Cap. 1430", text(R.string.position_page, 20, 40))
+        val notice = text(R.string.conflict_used_kavita, remotePlace)
+        waitFor(notice)
+        passThirtySeconds()
+        compose.onNode(hasText(notice)).assertIsDisplayed()
+        compose.onNode(hasText(text(R.string.undo)) and hasClickAction()).assertIsDisplayed()
+
+        showReaderControls()
+        waitFor("Release That Witch · Cap. 1430", timeoutMs = 5_000)
+    }
+
+    @Test
+    fun `dado um conflito entre capítulos na Obra, quando toco no capítulo do Kavita na lista e escolho Neste aparelho, então o leitor abre no capítulo deste aparelho com o aviso de Desfazer`() {
+        val setup = setupReadableWorkCrossChapterConflict("work-conflict-tap-choose-here")
+
+        waitFor(text(R.string.conflict_where_to_continue), timeoutMs = 5_000)
+        val chapterRow = hasText("Cap. 1430") and hasClickAction()
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(chapterRow)
+        compose.onNode(chapterRow).performClick()
+
+        waitFor(text(R.string.conflict_title), timeoutMs = 5_000)
+        tap(optionCard(R.string.conflict_side_here))
+        compose.onNodeWithText(text(R.string.conflict_continue_here)).assertIsEnabled()
+        tapText(text(R.string.conflict_continue_here))
+
+        compose.waitUntil(10_000) { app.store.alternatives(setup.workId).none { it.reason == LibraryStore.CONFLICT } }
+        waitUntilGone(text(R.string.conflict_continue_here))
+        assertEquals(setup.hereChapterId, app.store.resumeChapter(setup.workId)?.id)
+        assertTrue(app.store.alternatives(setup.workId).any { it.reason == LibraryStore.PREVIOUS && it.chapterId == setup.remoteChapterId && it.page == 19 })
+
+        waitForDescription(text(R.string.reader_page_label, 5, 20))
+        val herePlace = text(R.string.conflict_chapter_position, "Cap. 3", text(R.string.position_page, 5, 20))
+        val notice = text(R.string.conflict_kept_here, herePlace)
+        waitFor(notice)
+        passThirtySeconds()
+        compose.onNode(hasText(notice)).assertIsDisplayed()
+        compose.onNode(hasText(text(R.string.undo)) and hasClickAction()).assertIsDisplayed()
+
+        showReaderControls()
+        waitFor("Release That Witch · Cap. 3", timeoutMs = 5_000)
     }
 }
