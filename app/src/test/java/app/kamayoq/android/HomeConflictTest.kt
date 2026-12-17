@@ -3,6 +3,7 @@ package app.kamayoq.android
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -356,7 +357,7 @@ class HomeConflictTest {
 
         compose.goToLibrary(app)
         waitFor(app.getString(R.string.section_comics))
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Gantz"))
+        compose.onNode(hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).performScrollToNode(hasText("Gantz"))
         compose.onNodeWithText("Gantz").performClick()
         waitFor(app.getString(R.string.conflict_where_to_continue), timeoutMs = 5_000)
         compose.onNodeWithText(app.getString(R.string.conflict_where_to_continue)).assertIsDisplayed()
