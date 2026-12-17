@@ -3,6 +3,7 @@ package app.kamayoq.data
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import app.kamayoq.core.kavita.ImportedChapter
 import app.kamayoq.core.kavita.ImportedWork
+import app.kamayoq.core.kavita.KavitaProgress
 import app.kamayoq.core.library.ChapterFormat
 import app.kamayoq.core.library.Publication
 import app.kamayoq.core.library.PublicationStatus
@@ -163,5 +164,52 @@ class FinishedStateStoreTest {
         readToEnd(first, 2)
 
         assertEquals(StoredReadingState(ReadingState.ON_HOLD, null), store.readingState(work()))
+    }
+
+    @Test
+    fun `dado conflito entre capítulos com a posição do Kavita no fim do último capítulo de uma série concluída, quando usa a do Kavita, então o estado não muda e a marca de lido vem do Kavita, como na adoção automática`() {
+        import(completed)
+        val (first, last) = chapterIds()
+        readToEnd(first, 1)
+        val before = store.resumeOf(first)
+        val kavitaAt = Instant.parse("2026-11-20T12:02:00Z")
+        store.adoptRemote(last, page = 20, pageCount = 20, serverAt = "x", at = kavitaAt, reason = LibraryStore.PREVIOUS, moveResume = false)
+        store.settleResume(last, localMoved = true, before = before)
+        // adoptRemote already marked the chapter read; unmarking it leaves the cross-chapter
+        // conflict ("On Kavita · …") pointing at the end of an unread last chapter.
+        store.markUnread(work(), listOf(last), Instant.parse("2026-11-20T12:03:00Z"))
+        val stateBefore = store.readingState(work())
+        val alternative = store.alternatives(work()).single()
+
+        store.useAlternative(work(), alternative)
+
+        assertEquals(stateBefore, store.readingState(work()))
+        assertEquals(ReadMarkSource.KAVITA, store.progress(last).readMark?.source)
+        assertEquals(StripPosition(20, 20, kavitaAt, KavitaProgress.DEVICE), store.progress(last).position)
+        assertEquals(0, store.progress(last).completeReads)
+        assertEquals(last, store.resumeChapter(work())?.id)
+        assertEquals(emptyList(), store.alternatives(work()))
+    }
+
+    @Test
+    fun `dado a posição do Kavita no fim do último capítulo guardada no mesmo capítulo ao manter a deste aparelho, quando usada depois, então o estado não muda e a marca de lido vem do Kavita, como na adoção automática`() {
+        import(completed)
+        val (first, last) = chapterIds()
+        readToEnd(first, 1)
+        val halfwayAt = Instant.parse("2026-11-20T12:02:00Z")
+        store.saveProgress(last, ChapterProgress(null, StripPosition(7, 20, halfwayAt, "phone-a"), 0))
+        val kavitaAt = Instant.parse("2026-11-20T12:03:00Z")
+        store.keepLocal(last, page = 20, pageCount = 20, serverAt = "x", at = kavitaAt)
+        val stateBefore = store.readingState(work())
+        val alternative = store.alternatives(work()).single()
+
+        store.useAlternative(work(), alternative)
+
+        assertEquals(stateBefore, store.readingState(work()))
+        assertEquals(ReadMarkSource.KAVITA, store.progress(last).readMark?.source)
+        assertEquals(StripPosition(20, 20, kavitaAt, KavitaProgress.DEVICE), store.progress(last).position)
+        assertEquals(0, store.progress(last).completeReads)
+        assertEquals(last, store.resumeChapter(work())?.id)
+        assertEquals(emptyList(), store.alternatives(work()))
     }
 }
