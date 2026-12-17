@@ -92,6 +92,13 @@ private class HeldTurn(val chapterId: String, val token: Long) {
     }
 }
 
+/** Explicit outcome of the conflict-choice Undo notice, so a held turn only finishes on dismissal. */
+private enum class ConflictNoticeOutcome {
+    OPEN,
+    DISMISSED,
+    UNDONE,
+}
+
 private sealed interface Opening {
     val heldTurn: HeldTurn? get() = null
 
@@ -252,6 +259,19 @@ class OpeningTurns {
      * never takes the server's page and then sees an older save land on top.
      */
     suspend fun waitForSaves() = mutex.withLock {}
+
+    /**
+     * Runs [block] after any opening or save already in line and invalidates earlier rounds,
+     * surviving caller cancellation so an Undo revert finishes before any close sync reads the store.
+     */
+    internal suspend fun afterSaves(block: () -> Unit) {
+        saves.async(start = CoroutineStart.UNDISPATCHED) {
+            mutex.withLock {
+                ++latest
+                withContext(Dispatchers.IO) { block() }
+            }
+        }.await()
+    }
 }
 
 /** Opens a chapter of a work for the Strip, and the next one from its end-of-chapter block. */
@@ -331,8 +351,14 @@ fun ReaderHost(
     // Only the conflict-choice Undo notice closes when the reader saves a new position; other
     // Undo notices keep P4 (Indefinite until acted on or dismissed).
     var conflictNoticeJob by remember(chapterId) { mutableStateOf<Job?>(null) }
+    var conflictNoticeOutcome by remember(chapterId) { mutableStateOf<ConflictNoticeOutcome?>(null) }
+    var openingJob by remember(chapterId) { mutableStateOf<Job?>(null) }
+    var undoingConflict by remember(chapterId) { mutableStateOf(false) }
     fun dismissConflictUndo() {
         scope.launch {
+            if (conflictNoticeOutcome == ConflictNoticeOutcome.OPEN) {
+                conflictNoticeOutcome = ConflictNoticeOutcome.DISMISSED
+            }
             conflictNoticeJob?.cancel()
             conflictNoticeJob = null
         }
@@ -352,6 +378,7 @@ fun ReaderHost(
                 place,
             )
             conflictNoticeJob?.cancel()
+            conflictNoticeOutcome = ConflictNoticeOutcome.OPEN
             // Assigned before reopening so a fast failure knows the Undo window is open, and once
             // Undo is tapped the revert runs in scope where a late save cannot cancel it.
             val noticeJob = scope.launch {
@@ -362,16 +389,27 @@ fun ReaderHost(
                 }
                 when (answer) {
                     SnackbarResult.ActionPerformed -> {
-                        scope.launch {
-                            state = Opening.Loading
-                            readingState = null
-                            opening.turns.waitForSaves()
-                            withContext(Dispatchers.IO) { kavita.undoConflictChoice(undo) }
-                            skipNextConflictCheck = false
-                            round++
+                        conflictNoticeOutcome = ConflictNoticeOutcome.UNDONE
+                        // Invalidate the in-flight reopen before waiting so it never paints the
+                        // screen or releases a held turn ahead of the revert.
+                        undoingConflict = true
+                        openingJob?.cancel()
+                        state = Opening.Loading
+                        readingState = null
+                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                            try {
+                                opening.turns.afterSaves { kavita.undoConflictChoice(undo) }
+                                skipNextConflictCheck = false
+                                round++
+                            } finally {
+                                undoingConflict = false
+                            }
                         }
                     }
-                    SnackbarResult.Dismissed -> state.heldTurn?.finish(kavita, opening.turns)
+                    SnackbarResult.Dismissed -> {
+                        conflictNoticeOutcome = ConflictNoticeOutcome.DISMISSED
+                        state.heldTurn?.finish(kavita, opening.turns)
+                    }
                 }
             }
             conflictNoticeJob = noticeJob
@@ -400,11 +438,13 @@ fun ReaderHost(
     DisposableEffect(owned) {
         onDispose { owned.close() }
     }
-    LaunchedEffect(chapterId, round) {
+    LaunchedEffect(chapterId, round, undoingConflict) {
+        if (undoingConflict) return@LaunchedEffect
         val thisRound = round
         val checkKavita = !skipNextConflictCheck
         skipNextConflictCheck = false
         val screen = coroutineContext.job
+        openingJob = screen
         // Owned inside the work, before the result reaches the screen: leaving while it opens drops
         // the result with CancellationException, and leaving right after it never composes it.
         val opened = try {
@@ -423,7 +463,10 @@ fun ReaderHost(
         } catch (e: Exception) {
             Log.e("Kamayoq", "Opening a chapter failed", e)
             Opening.Failed()
+        } finally {
+            if (openingJob === screen) openingJob = null
         }
+        if (undoingConflict) return@LaunchedEffect
         readingState = when (opened) {
             is Opening.ReadyText -> opened.readingState
             is Opening.ReadySplit -> opened.readingState
@@ -431,8 +474,8 @@ fun ReaderHost(
             else -> null
         }
         state = opened
-        // If the Undo notice was already dismissed while reopening, release the held turn now.
-        if (conflictNoticeJob == null) opened.heldTurn?.finish(kavita, opening.turns)
+        // Release a held turn only when the Undo notice was explicitly dismissed while reopening, never on Undo.
+        if (conflictNoticeOutcome == ConflictNoticeOutcome.DISMISSED) opened.heldTurn?.finish(kavita, opening.turns)
     }
     when (val current = state) {
         // With Back: a long copy must not keep the person here.
