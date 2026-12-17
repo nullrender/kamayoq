@@ -1,6 +1,43 @@
 package app.kamayoq.android
 
+import android.content.res.Resources
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import app.kamayoq.core.progress.ConflictSide
 import java.time.Instant
 import java.time.ZoneId
@@ -12,6 +49,22 @@ internal fun conflictDateText(at: Instant, zone: ZoneId = ZoneId.systemDefault()
     DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
         .withZone(zone)
         .format(at)
+
+/** Formats a page or section position for the conflict sheet and its Undo notice. */
+internal fun conflictPositionText(resources: Resources, page: Int, total: Int, sections: Boolean = false): String = when {
+    sections && page >= total -> resources.getString(R.string.position_book_end)
+    sections -> resources.getString(R.string.position_section, page + 1, total)
+    page >= total -> resources.getString(R.string.position_end)
+    else -> resources.getString(R.string.position_page, page + 1, total)
+}
+
+@Composable
+internal fun conflictPositionText(page: Int, total: Int, sections: Boolean = false): String = when {
+    sections && page >= total -> stringResource(R.string.position_book_end)
+    sections -> stringResource(R.string.position_section, page + 1, total)
+    page >= total -> stringResource(R.string.position_end)
+    else -> stringResource(R.string.position_page, page + 1, total)
+}
 
 /** One of the two positions presented in the conflict sheet. */
 internal data class ConflictOption(
@@ -27,6 +80,7 @@ internal data class ConflictOption(
  * Bottom sheet asking the person to choose between this device's position and Kavita's.
  * Neither side is preselected; the primary button stays disabled until one is picked.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ConflictSheet(
     here: ConflictOption,
@@ -35,5 +89,129 @@ internal fun ConflictSheet(
     onConfirm: (ConflictSide) -> Unit,
     onDecideLater: () -> Unit,
 ) {
-    // No-op until the green implementation replaces the old conflict UI.
+    // Nothing preselected: the person explicitly picks a side before confirming.
+    var selected by rememberSaveable { mutableStateOf<ConflictSide?>(null) }
+    ModalBottomSheet(
+        onDismissRequest = onDecideLater,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        dragHandle = { SheetHandle() },
+    ) {
+        Column(
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                stringResource(R.string.conflict_title),
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                stringResource(if (book) R.string.conflict_hint_book else R.string.conflict_hint),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Column(
+                modifier = Modifier.selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                ConflictOptionCard(
+                    option = here,
+                    selected = selected == here.side,
+                    onSelect = { selected = here.side },
+                )
+                ConflictOptionCard(
+                    option = remote,
+                    selected = selected == remote.side,
+                    onSelect = { selected = remote.side },
+                )
+            }
+            val current = selected
+            Button(
+                onClick = { current?.let(onConfirm) },
+                enabled = current != null,
+                modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+            ) {
+                Text(
+                    stringResource(
+                        if (current == null) R.string.conflict_choose_position else R.string.conflict_continue_here,
+                    ),
+                )
+            }
+            TextButton(
+                onClick = onDecideLater,
+                modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+            ) {
+                Text(stringResource(R.string.conflict_decide_later))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ConflictOptionCard(
+    option: ConflictOption,
+    selected: Boolean,
+    onSelect: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(16.dp)
+    val sideTitle = stringResource(
+        if (option.side == ConflictSide.HERE) R.string.conflict_side_here else R.string.conflict_side_kavita,
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .sizeIn(minHeight = 48.dp)
+            .clip(shape)
+            .background(colors.surfaceContainerHigh)
+            .border(
+                width = if (selected) 2.dp else 1.dp,
+                color = if (selected) colors.primary else colors.outlineVariant,
+                shape = shape,
+            )
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // The whole card is the radio control so TalkBack reads side, position, date, device and badges together.
+        RadioButton(selected = selected, onClick = null)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(sideTitle, style = MaterialTheme.typography.titleMedium, color = colors.onSurface)
+            Text(option.position, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
+            Text(
+                "${option.date} · ${option.device}",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
+            if (option.moreRecent || option.furtherAhead) {
+                FlowRow(
+                    modifier = Modifier.padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (option.moreRecent) ConflictBadge(stringResource(R.string.conflict_badge_recent))
+                    if (option.furtherAhead) ConflictBadge(stringResource(R.string.conflict_badge_ahead))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConflictBadge(label: String) {
+    val colors = MaterialTheme.colorScheme
+    // Neutral surface rather than the action colour: badges inform without suggesting a preselected choice.
+    Surface(shape = RoundedCornerShape(50), color = colors.surfaceContainerHighest) {
+        Text(
+            label,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.onSurface,
+        )
+    }
 }

@@ -42,6 +42,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -109,6 +110,7 @@ fun ImageReader(
     onRightToLeftHintSeen: () -> Unit = {},
     onMarkCompleted: (() -> Unit)? = null,
     notices: SnackbarHostState? = null,
+    onProgressSaved: () -> Unit = {},
 ) {
     // Kept with the screen's saved state: a screen made again (the phone turned) goes on with this
     // opening, at its place and with what it counted, instead of a new opening from the saved progress.
@@ -118,7 +120,7 @@ fun ImageReader(
         StripReading.open(chapter.progress, chapter.pages.size, deviceId, going)
     }
     if (reading == null) {
-        ReaderMessage(stringResource(R.string.reader_no_pages), onBack)
+        ReaderMessage(stringResource(R.string.reader_no_pages), onBack, notices = notices)
         return
     }
     ImmersiveScreen()
@@ -140,17 +142,20 @@ fun ImageReader(
         settings = it
         onModeSettings(it)
     }
+    val currentOnProgressSaved by rememberUpdatedState(onProgressSaved)
     val onShown: (Int) -> Unit = { page ->
         shownPage = page
         val next = reading.show(page, Instant.now())
         continued = reading.continuation.let { intArrayOf(it.page, if (it.endCounted) 1 else 0, if (it.moved) 1 else 0) }
         next?.let { progress ->
+            val notifySaved = currentOnProgressSaved
             // Not waited for: a page reached while this save waits must be asked for too. The save
             // outlives the screen, so it logs and reports its own failure.
             turns.inLine(round) {
                 val failure = saving.save(chapter.chapterId, progress)
                 failure?.let { Log.e("Kamayoq", "Saving the reading position failed", it) }
                 saveFailed = failure != null
+                if (failure == null) notifySaved()
             }
         }
     }
@@ -415,10 +420,13 @@ private fun decodeBands(page: PageImage, width: Int, height: Int, screenWidth: I
 }
 
 @Composable
-fun ReaderMessage(text: String, onBack: () -> Unit) {
-    Column(modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
-        TextButton(onClick = onBack) { Text(stringResource(R.string.back)) }
-        Text(text, modifier = Modifier.padding(12.dp).announced(), style = MaterialTheme.typography.bodyLarge)
+fun ReaderMessage(text: String, onBack: () -> Unit, notices: SnackbarHostState? = null) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
+            TextButton(onClick = onBack) { Text(stringResource(R.string.back)) }
+            Text(text, modifier = Modifier.padding(12.dp).announced(), style = MaterialTheme.typography.bodyLarge)
+        }
+        notices?.let { SnackbarHost(it, modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding()) }
     }
 }
 

@@ -3,6 +3,10 @@ package app.kamayoq.core.kavita
 import app.kamayoq.core.progress.KavitaDevice
 import app.kamayoq.core.progress.StripPosition
 import java.time.Instant
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.time.format.DateTimeParseException
 
 /** The position as Kavita counts it and who is right about it (progress contract, section 2d). */
 object KavitaProgress {
@@ -38,7 +42,20 @@ object KavitaProgress {
      * `Z` and carry fractional seconds. Returns null when absent, invalid, or the server's zero
      * date (year 1).
      */
-    fun parseServerAt(raw: String?): Instant? = null
+    fun parseServerAt(raw: String?): Instant? {
+        val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val parsed = try {
+            OffsetDateTime.parse(text).toInstant()
+        } catch (_: DateTimeParseException) {
+            try {
+                LocalDateTime.parse(text).toInstant(ZoneOffset.UTC)
+            } catch (_: DateTimeParseException) {
+                return null
+            }
+        }
+        // Kavita (.NET DateTime.MinValue) reports year 1 when no reading time was recorded.
+        return parsed.takeIf { it.atOffset(ZoneOffset.UTC).year > 1 }
+    }
 
     /**
      * Compares both sides with the last agreement; dates never enter (D2). With no agreement yet, the

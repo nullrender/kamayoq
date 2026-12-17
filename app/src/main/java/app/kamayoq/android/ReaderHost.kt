@@ -10,10 +10,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
@@ -39,6 +35,9 @@ import app.kamayoq.core.library.FolderConvention
 import app.kamayoq.core.library.Publication
 import app.kamayoq.core.library.WorkType
 import app.kamayoq.core.progress.ChapterProgress
+import app.kamayoq.core.progress.ConflictComparison
+import app.kamayoq.core.progress.ConflictPoint
+import app.kamayoq.core.progress.ConflictSide
 import app.kamayoq.core.progress.ReadingState
 import app.kamayoq.core.progress.ReadingStates
 import app.kamayoq.core.progress.StripPosition
@@ -64,6 +63,8 @@ import app.kamayoq.data.kavita.KavitaSyncOutcome
 import app.kamayoq.data.kavita.knownPlace
 import app.kamayoq.data.kavita.placeHere
 import app.kamayoq.data.splitOpening
+import java.time.Instant
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -77,13 +78,29 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+/**
+ * Reading turn held across a failed reopen right after a conflict choice so Kavita is not sent
+ * this device's choice before the Undo notice is dismissed or the screen leaves.
+ */
+private class HeldTurn(val chapterId: String, val token: Long) {
+    private val finished = AtomicBoolean(false)
+
+    fun finish(kavita: KavitaSync, turns: OpeningTurns) {
+        if (finished.compareAndSet(false, true)) {
+            kavita.finishReading(chapterId, token, turns)
+        }
+    }
+}
+
 private sealed interface Opening {
+    val heldTurn: HeldTurn? get() = null
+
     data object Loading : Opening
-    data object Missing : Opening
-    data object Failed : Opening
-    data object DownloadFailed : Opening
+    class Missing(override val heldTurn: HeldTurn? = null) : Opening
+    class Failed(override val heldTurn: HeldTurn? = null) : Opening
+    class DownloadFailed(override val heldTurn: HeldTurn? = null) : Opening
     data object FormatNotYet : Opening
-    class TooLarge(val maxBytes: Long) : Opening
+    class TooLarge(val maxBytes: Long, override val heldTurn: HeldTurn? = null) : Opening
     /** [turn] is a Kavita book's reading turn, and [marker] the place there it opens at; both null for a local one. */
     class ReadyText(
         val text: OpenedText,
@@ -129,6 +146,7 @@ private sealed interface Opening {
     class Conflict(
         val chapterId: String,
         val localPage: Int,
+        val localAt: Instant?,
         val conflict: KavitaSyncOutcome.Conflict,
         val turn: Long,
         val sections: Boolean = false,
@@ -252,6 +270,9 @@ fun ReaderHost(
     var state by remember(chapterId) { mutableStateOf<Opening>(Opening.Loading) }
     // Raised to open the chapter again after a choice that changes where it opens.
     var round by remember(chapterId) { mutableStateOf(0) }
+    // Skips the server check on the immediate reopen after a conflict choice so Undo can still revert
+    // a local choice before the reader's close sends it to Kavita.
+    var skipNextConflictCheck by remember(chapterId) { mutableStateOf(false) }
     // In a compiled novel the reading moves on from the chapter that was opened. A screen made again
     // (the phone turned, the process killed) opens the file at the chapter being read, not at that one.
     var readingNow by rememberSaveable(chapterId) { mutableStateOf<String?>(null) }
@@ -307,6 +328,57 @@ fun ReaderHost(
             round++
         }
     }
+    // Only the conflict-choice Undo notice closes when the reader saves a new position; other
+    // Undo notices keep P4 (Indefinite until acted on or dismissed).
+    var conflictNoticeJob by remember(chapterId) { mutableStateOf<Job?>(null) }
+    fun dismissConflictUndo() {
+        scope.launch {
+            conflictNoticeJob?.cancel()
+            conflictNoticeJob = null
+        }
+    }
+    fun resolveConflict(conflictState: Opening.Conflict, side: ConflictSide) {
+        if (state !is Opening.Conflict) return
+        state = Opening.Loading
+        readingState = null
+        scope.launch {
+            val undo = withContext(Dispatchers.IO) {
+                kavita.resolveConflict(conflictState.chapterId, conflictState.conflict, side, conflictState.sections)
+            }
+            val chosenPage = if (side == ConflictSide.HERE) conflictState.localPage else conflictState.conflict.remotePage
+            val place = conflictPositionText(resources, chosenPage, conflictState.conflict.pageCount, conflictState.sections)
+            val message = resources.getString(
+                if (side == ConflictSide.HERE) R.string.conflict_kept_here else R.string.conflict_used_kavita,
+                place,
+            )
+            conflictNoticeJob?.cancel()
+            // Assigned before reopening so a fast failure knows the Undo window is open, and once
+            // Undo is tapped the revert runs in scope where a late save cannot cancel it.
+            val noticeJob = scope.launch {
+                val answer = try {
+                    notices.showUndoNotice(message, resources.getString(R.string.undo))
+                } finally {
+                    if (conflictNoticeJob === coroutineContext.job) conflictNoticeJob = null
+                }
+                when (answer) {
+                    SnackbarResult.ActionPerformed -> {
+                        scope.launch {
+                            state = Opening.Loading
+                            readingState = null
+                            opening.turns.waitForSaves()
+                            withContext(Dispatchers.IO) { kavita.undoConflictChoice(undo) }
+                            skipNextConflictCheck = false
+                            round++
+                        }
+                    }
+                    SnackbarResult.Dismissed -> state.heldTurn?.finish(kavita, opening.turns)
+                }
+            }
+            conflictNoticeJob = noticeJob
+            skipNextConflictCheck = true
+            round++
+        }
+    }
     // Leaving the chapter, by Back, Next or the screen going away, lets its file close and its turn end.
     val owned = remember(chapterId) {
         Owned<Opening> { left ->
@@ -321,7 +393,7 @@ fun ReaderHost(
                     left.turn?.let { kavita.finishReading(left.text.chapterId, it, opening.turns) }
                 }
                 is Opening.ReadySplit -> left.text.release()
-                else -> Unit
+                else -> left.heldTurn?.finish(kavita, opening.turns)
             }
         }
     }
@@ -330,25 +402,27 @@ fun ReaderHost(
     }
     LaunchedEffect(chapterId, round) {
         val thisRound = round
+        val checkKavita = !skipNextConflictCheck
+        skipNextConflictCheck = false
         val screen = coroutineContext.job
         // Owned inside the work, before the result reaches the screen: leaving while it opens drops
         // the result with CancellationException, and leaving right after it never composes it.
         val opened = try {
             opening.turns.open { turnsRound ->
-                openChapter(store, opening, kavita, tree, workId, readingNow ?: chapterId, turnsRound) { screen.isActive }.also { owned.take(thisRound, it) }
+                openChapter(store, opening, kavita, tree, workId, readingNow ?: chapterId, turnsRound, checkKavita) { screen.isActive }.also { owned.take(thisRound, it) }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: ChapterMissingException) {
-            Opening.Missing
+            Opening.Missing()
         } catch (e: FileTooLargeException) {
             Opening.TooLarge(e.maxBytes)
         } catch (e: ChapterDownloadException) {
             Log.e("Kamayoq", "Downloading a chapter failed", e)
-            Opening.DownloadFailed
+            Opening.DownloadFailed()
         } catch (e: Exception) {
             Log.e("Kamayoq", "Opening a chapter failed", e)
-            Opening.Failed
+            Opening.Failed()
         }
         readingState = when (opened) {
             is Opening.ReadyText -> opened.readingState
@@ -357,18 +431,22 @@ fun ReaderHost(
             else -> null
         }
         state = opened
+        // If the Undo notice was already dismissed while reopening, release the held turn now.
+        if (conflictNoticeJob == null) opened.heldTurn?.finish(kavita, opening.turns)
     }
     when (val current = state) {
         // With Back: a long copy must not keep the person here.
-        Opening.Loading -> ReaderMessage(stringResource(R.string.reader_opening), onBack)
-        Opening.Missing -> ReaderMessage(stringResource(R.string.reader_missing), onBack)
-        Opening.Failed -> ReaderMessage(stringResource(R.string.reader_failed), onBack)
-        Opening.DownloadFailed -> ReaderMessage(stringResource(R.string.reader_download_failed), onBack)
-        Opening.FormatNotYet -> ReaderMessage(stringResource(R.string.reader_format_not_yet), onBack)
-        is Opening.TooLarge -> ReaderMessage(stringResource(R.string.reader_too_large, current.maxBytes / (1024 * 1024)), onBack)
+        Opening.Loading -> ReaderMessage(stringResource(R.string.reader_opening), onBack, notices = notices)
+        is Opening.Missing -> ReaderMessage(stringResource(R.string.reader_missing), onBack, notices = notices)
+        is Opening.Failed -> ReaderMessage(stringResource(R.string.reader_failed), onBack, notices = notices)
+        is Opening.DownloadFailed -> ReaderMessage(stringResource(R.string.reader_download_failed), onBack, notices = notices)
+        Opening.FormatNotYet -> ReaderMessage(stringResource(R.string.reader_format_not_yet), onBack, notices = notices)
+        is Opening.TooLarge -> ReaderMessage(stringResource(R.string.reader_too_large, current.maxBytes / (1024 * 1024)), onBack, notices = notices)
         is Opening.ReadyText -> {
             val reading = remember(current) { TextReading(current.progress, deviceId, current.marker) }
-            val save = remember(current) { textSaving(store, opening.turns, current.round, current.text.chapterId) { reading.marker } }
+            val save = remember(current) {
+                textSaving(store, opening.turns, current.round, current.text.chapterId, marker = { reading.marker }, onSaved = ::dismissConflictUndo)
+            }
             // A novel is read chapter after chapter; a book's volume ends where it ends.
             val end = if (current.type == WorkType.NOVELS) {
                 TextEnd.Chapter(current.next?.name) { current.next?.let { onOpenChapter(it.id) } }
@@ -455,14 +533,38 @@ fun ReaderHost(
             )
         }
         is Opening.Conflict -> {
-            ConflictScreen(
-            localPage = current.localPage,
-            remotePage = current.conflict.remotePage,
-            total = current.conflict.pageCount,
-            sections = current.sections,
-            onKeepHere = { thenReopen { kavita.keepHere(current.chapterId, current.conflict, current.sections) } },
-            onUseKavita = { thenReopen { kavita.useKavita(current.chapterId, current.conflict, current.sections) } },
-            onBack = onBack,
+            val remoteAt = remember(current.conflict.serverAt) { KavitaProgress.parseServerAt(current.conflict.serverAt) }
+            val badges = remember(current) {
+                ConflictComparison.compare(
+                    here = ConflictPoint(at = current.localAt, place = current.localPage),
+                    remote = ConflictPoint(at = remoteAt, place = current.conflict.remotePage),
+                )
+            }
+            val herePlace = conflictPositionText(current.localPage, current.conflict.pageCount, current.sections)
+            val remotePlace = conflictPositionText(current.conflict.remotePage, current.conflict.pageCount, current.sections)
+            val unknownDate = stringResource(R.string.conflict_date_unknown)
+            // Keep the screen empty behind the sheet so nothing of the chapter opens before a choice.
+            Box(modifier = Modifier.fillMaxSize())
+            ConflictSheet(
+                here = ConflictOption(
+                    side = ConflictSide.HERE,
+                    position = herePlace,
+                    date = current.localAt?.let { conflictDateText(it) } ?: unknownDate,
+                    device = stringResource(R.string.conflict_device_this),
+                    moreRecent = badges.moreRecent == ConflictSide.HERE,
+                    furtherAhead = badges.furtherAhead == ConflictSide.HERE,
+                ),
+                remote = ConflictOption(
+                    side = ConflictSide.REMOTE,
+                    position = remotePlace,
+                    date = remoteAt?.let { conflictDateText(it) } ?: unknownDate,
+                    device = stringResource(R.string.conflict_device_other),
+                    moreRecent = badges.moreRecent == ConflictSide.REMOTE,
+                    furtherAhead = badges.furtherAhead == ConflictSide.REMOTE,
+                ),
+                book = current.sections,
+                onConfirm = { side -> resolveConflict(current, side) },
+                onDecideLater = onBack,
             )
         }
         is Opening.Ready -> {
@@ -495,6 +597,7 @@ fun ReaderHost(
                     onBack = onBack,
                     onMarkCompleted = if (offerMark) { { markCompleted(current.round) } } else null,
                     notices = notices,
+                    onProgressSaved = ::dismissConflictUndo,
                 )
                 val previous = current.previous
                 if (previous != null && noticeOpen) {
@@ -612,12 +715,15 @@ internal fun textSaving(
     round: Long,
     chapterId: String,
     marker: () -> String? = { null },
+    onSaved: () -> Unit = {},
 ): (ChapterProgress) -> Unit {
     val saving = ProgressSaving(store)
     return { progress ->
         val place = marker()
         turns.inLine(round) {
-            saving.save(chapterId, progress, place)?.let { Log.e("Kamayoq", "Saving the reading position failed", it) }
+            val failure = saving.save(chapterId, progress, place)
+            if (failure != null) Log.e("Kamayoq", "Saving the reading position failed", failure)
+            else onSaved()
         }
     }
 }
@@ -642,46 +748,6 @@ internal fun splitSaving(
     }
 }
 
-/**
- * The two positions, neither one chosen, and no reader behind until one is (decision 3). In a book
- * ([sections]) a page is a section, and the total the book read.
- */
-@Composable
-internal fun ConflictScreen(
-    localPage: Int,
-    remotePage: Int,
-    total: Int,
-    onKeepHere: () -> Unit,
-    onUseKavita: () -> Unit,
-    onBack: () -> Unit,
-    sections: Boolean = false,
-) {
-    @Composable
-    fun place(page: Int) = when {
-        sections && page >= total -> stringResource(R.string.position_book_end)
-        sections -> stringResource(R.string.position_section, page + 1, total)
-        page >= total -> stringResource(R.string.position_end)
-        else -> stringResource(R.string.position_page, page + 1, total)
-    }
-
-    Column(
-        // Scrolls: with no reader behind, a button cut off by a large font could not be chosen.
-        modifier = Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        TextButton(onClick = onBack) { Text(stringResource(R.string.back)) }
-        Text(stringResource(R.string.conflict_title), style = MaterialTheme.typography.headlineSmall)
-        // A book's other place is not kept aside: the positions kept aside count images only.
-        Text(stringResource(if (sections) R.string.conflict_hint_book else R.string.conflict_hint))
-        OutlinedButton(onClick = onKeepHere, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.conflict_here, place(localPage)))
-        }
-        OutlinedButton(onClick = onUseKavita, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.conflict_kavita, place(remotePage)))
-        }
-    }
-}
-
 @Composable
 private fun MovedNotice(modifier: Modifier, onGoBack: () -> Unit, onClose: () -> Unit) {
     Surface(modifier = modifier.fillMaxWidth().safeDrawingPadding(), tonalElevation = 3.dp) {
@@ -695,6 +761,19 @@ private fun MovedNotice(modifier: Modifier, onGoBack: () -> Unit, onClose: () ->
     }
 }
 
+private fun failedAfterConflict(e: Exception, held: HeldTurn): Opening = when (e) {
+    is ChapterMissingException -> Opening.Missing(held)
+    is FileTooLargeException -> Opening.TooLarge(e.maxBytes, held)
+    is ChapterDownloadException -> {
+        Log.e("Kamayoq", "Downloading a chapter failed", e)
+        Opening.DownloadFailed(held)
+    }
+    else -> {
+        Log.e("Kamayoq", "Opening a chapter failed", e)
+        Opening.Failed(held)
+    }
+}
+
 private fun openChapter(
     store: LibraryStore,
     opening: ChapterOpening,
@@ -703,16 +782,17 @@ private fun openChapter(
     workId: String,
     chapterId: String,
     round: Long,
+    checkKavita: Boolean = true,
     stillWanted: () -> Boolean,
 ): Opening {
     // The identifier kept by a recreated screen may be an edition that another one replaced.
     val (current, chapters) = store.openingOf(workId, chapterId)
-    val chapter = chapters.firstOrNull { it.id == current } ?: return Opening.Missing
+    val chapter = chapters.firstOrNull { it.id == current } ?: return Opening.Missing()
     when (chapter.format) {
         ChapterFormat.EPUB -> {
             val next = chapters.getOrNull(chapters.indexOfFirst { it.id == chapter.id } + 1)
             return if (chapter.origin == LibraryStore.KAVITA) {
-                openKavitaText(store, opening, kavita, tree, workId, chapter, round, stillWanted, next, chapters.map { it.id })
+                openKavitaText(store, opening, kavita, tree, workId, chapter, round, checkKavita, stillWanted, next, chapters.map { it.id })
             } else {
                 // The chapter after the file: in a compiled novel the ones in between are in it.
                 val afterFile = chapters.dropWhile { it.path != chapter.path }.firstOrNull { it.path != chapter.path }
@@ -722,17 +802,28 @@ private fun openChapter(
         ChapterFormat.PDF, ChapterFormat.OTHER_ARCHIVE -> return Opening.FormatNotYet
         ChapterFormat.ARCHIVE, ChapterFormat.IMAGE_FOLDER -> Unit
     }
-    val turn = kavita.beforeOpening(chapter.id)
+    val turn = if (checkKavita) kavita.beforeOpening(chapter.id) else kavita.afterConflict(chapter.id)
     turn.conflict?.let { conflict ->
         val position = store.progress(chapter.id).position?.strip()
-        return Opening.Conflict(chapter.id, KavitaProgress.toRemote(position, conflict.pageCount) ?: 0, conflict, turn.token)
+        return Opening.Conflict(
+            chapter.id,
+            KavitaProgress.toRemote(position, conflict.pageCount) ?: 0,
+            position?.at,
+            conflict,
+            turn.token,
+        )
     }
     val opened = try {
         opening.open(tree, chapter, stillWanted)
     } catch (e: Exception) {
-        // Nothing opened: the turn ends here.
-        kavita.finishReading(chapter.id, turn.token, opening.turns)
-        throw e
+        if (e is CancellationException || checkKavita) {
+            // Nothing opened: the turn ends here.
+            kavita.finishReading(chapter.id, turn.token, opening.turns)
+            throw e
+        }
+        // Keep the turn held while the conflict Undo notice is up so this device's choice is not
+        // sent to Kavita before Undo disappears.
+        return failedAfterConflict(e, HeldTurn(chapter.id, turn.token))
     }
     try {
         // Found by path: when the file changed, the chapter read now has a new identifier.
@@ -760,8 +851,11 @@ private fun openChapter(
         )
     } catch (e: Exception) {
         opened.release()
-        kavita.finishReading(opened.chapterId, turn.token, opening.turns)
-        throw e
+        if (e is CancellationException || checkKavita) {
+            kavita.finishReading(opened.chapterId, turn.token, opening.turns)
+            throw e
+        }
+        return failedAfterConflict(e, HeldTurn(opened.chapterId, turn.token))
     }
 }
 
@@ -774,23 +868,28 @@ private fun openKavitaText(
     workId: String,
     chapter: StoredChapter,
     round: Long,
+    checkKavita: Boolean,
     stillWanted: () -> Boolean,
     next: StoredChapter?,
     order: List<String>,
 ): Opening {
-    val turn = kavita.beforeOpening(chapter.id)
+    val turn = if (checkKavita) kavita.beforeOpening(chapter.id) else kavita.afterConflict(chapter.id)
     turn.conflict?.let { conflict ->
         val progress = store.progress(chapter.id)
+        val position = progress.position as? TextPosition
         // The same place the sync compared: the end shows only when the end block queued it.
-        val here = store.syncItem(chapter.id)?.placeHere(progress.position as? TextPosition, remoteHasRecord = true)
-        return Opening.Conflict(chapter.id, here?.page ?: 0, conflict, turn.token, sections = true)
+        val here = store.syncItem(chapter.id)?.placeHere(position, remoteHasRecord = true)
+        return Opening.Conflict(chapter.id, here?.page ?: 0, position?.at, conflict, turn.token, sections = true)
     }
     return try {
         openText(store, opening, tree, workId, chapter, round, stillWanted, turn.token, next, order)
     } catch (e: Exception) {
-        // Nothing opened: the turn ends here.
-        kavita.finishReading(chapter.id, turn.token, opening.turns)
-        throw e
+        if (e is CancellationException || checkKavita) {
+            // Nothing opened: the turn ends here.
+            kavita.finishReading(chapter.id, turn.token, opening.turns)
+            throw e
+        }
+        failedAfterConflict(e, HeldTurn(chapter.id, turn.token))
     }
 }
 

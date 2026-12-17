@@ -3,8 +3,11 @@ package app.kamayoq.android
 import android.util.Log
 import app.kamayoq.core.kavita.KavitaConnection
 import app.kamayoq.core.kavita.KavitaPlace
+import app.kamayoq.core.kavita.KavitaProgress
 import app.kamayoq.core.kavita.RemoteLibrary
 import app.kamayoq.core.library.ChapterFormat
+import app.kamayoq.core.progress.ConflictSide
+import app.kamayoq.data.ConflictChoiceUndo
 import app.kamayoq.data.LibraryStore
 import app.kamayoq.data.StoredChapter
 import app.kamayoq.data.WorkCovers
@@ -177,22 +180,26 @@ class KavitaSync(
         changed()
     }
 
-    // The position goes when the reader closes this chapter.
-    /** [book] says the chapter is a book, whose page is a section with a marker. */
-    fun keepHere(chapterId: String, conflict: KavitaSyncOutcome.Conflict, book: Boolean = false) {
-        if (book) {
-            store.keepLocalText(chapterId, KavitaPlace(conflict.remotePage, conflict.remoteMarker), conflict.serverAt)
+    /** Keeps a chapter whose conflict was just settled out of batches until the reader closes. */
+    fun afterConflict(chapterId: String): ReaderTurn = ReaderTurn(progress.register(chapterId), null)
+
+    /** Settles a conflict for [side] and returns a snapshot so Undo can restore the exact rows changed. */
+    fun resolveConflict(
+        chapterId: String,
+        conflict: KavitaSyncOutcome.Conflict,
+        side: ConflictSide,
+        book: Boolean = false,
+    ): ConflictChoiceUndo {
+        val at = KavitaProgress.parseServerAt(conflict.serverAt) ?: now()
+        return if (book) {
+            store.resolveTextConflict(chapterId, KavitaPlace(conflict.remotePage, conflict.remoteMarker), conflict.pageCount, conflict.serverAt, at, side)
         } else {
-            store.keepLocal(chapterId, conflict.remotePage, conflict.pageCount, conflict.serverAt, Instant.now())
+            store.resolveConflict(chapterId, conflict.remotePage, conflict.pageCount, conflict.serverAt, at, side)
         }
     }
 
-    fun useKavita(chapterId: String, conflict: KavitaSyncOutcome.Conflict, book: Boolean = false) {
-        if (book) {
-            store.adoptRemoteText(chapterId, KavitaPlace(conflict.remotePage, conflict.remoteMarker), conflict.pageCount, conflict.serverAt, Instant.now())
-        } else {
-            store.adoptRemote(chapterId, conflict.remotePage, conflict.pageCount, conflict.serverAt, Instant.now(), LibraryStore.CONFLICT)
-        }
+    fun undoConflictChoice(undo: ConflictChoiceUndo) {
+        store.undoConflictChoice(undo)
     }
 
     /** True when the person downloaded [chapter] to this device. */

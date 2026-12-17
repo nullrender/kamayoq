@@ -94,7 +94,7 @@ class KavitaProgressSync(
             KavitaProgress.Decision.SEND ->
                 send(address, key, item, checkNotNull(local) { "Nothing to send" }, progress.readMark != null)
             KavitaProgress.Decision.ADOPT -> {
-                val at = now()
+                val at = KavitaProgress.parseServerAt(remote.at) ?: now()
                 store.adoptRemote(item.chapterId, remote.page, item.pageCount, remote.at, at, LibraryStore.PREVIOUS, moveResume)
                 return KavitaSyncOutcome.Adopted
             }
@@ -132,7 +132,8 @@ class KavitaProgressSync(
                 address, key, item, checkNotNull(local) { "Nothing to send" }, checkNotNull(position).cfi, progress.readMark != null,
             )
             KavitaProgress.Decision.ADOPT -> {
-                store.adoptRemoteText(item.chapterId, there, item.pageCount, remote.at, now(), moveResume)
+                val at = KavitaProgress.parseServerAt(remote.at) ?: now()
+                store.adoptRemoteText(item.chapterId, there, item.pageCount, remote.at, at, moveResume)
                 return KavitaSyncOutcome.Adopted
             }
             KavitaProgress.Decision.CONFLICT ->

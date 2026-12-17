@@ -35,6 +35,7 @@ import app.kamayoq.core.library.WorkDetails
 import app.kamayoq.core.library.WorkType
 import app.kamayoq.core.progress.BasisPoints
 import app.kamayoq.core.progress.ChapterProgress
+import app.kamayoq.core.progress.ConflictSide
 import app.kamayoq.core.progress.ReadingPosition
 import app.kamayoq.core.progress.ReadMark
 import app.kamayoq.core.progress.ReadMarkSource
@@ -146,6 +147,52 @@ data class StoredAlternative(
 
 /** Where a work reopens and the position there. */
 data class StoredResume(val chapterId: String, val position: ReadingPosition?)
+
+internal data class SavedAlternativeRow(
+    val chapterId: String,
+    val page: Long,
+    val total: Long,
+    val at: Long,
+    val device: String,
+)
+
+internal data class SavedAgreementRow(
+    val page: Long,
+    val bookScrollId: String?,
+    val serverAt: String?,
+    val ownReread: Long,
+    val localCfi: String?,
+)
+
+internal data class SavedOutboxRow(
+    val page: Long,
+    val bookScrollId: String?,
+    val localCfi: String?,
+    val state: String,
+    val queuedAt: Long,
+)
+
+/**
+ * Snapshot of the rows a conflict choice changed, so Undo puts the conflict back as it was without
+ * touching unrelated tables (such as reading_state).
+ */
+class ConflictChoiceUndo internal constructor(
+    internal val versionId: String,
+    internal val chapterId: String,
+    internal val progressChanged: Boolean,
+    internal val hadProgressRow: Boolean,
+    internal val progressBefore: ChapterProgress,
+    internal val resumeChanged: Boolean,
+    internal val resumeBefore: String?,
+    internal val conflictAlternativeChanged: Boolean,
+    internal val conflictAlternativeBefore: SavedAlternativeRow?,
+    internal val previousAlternativeChanged: Boolean,
+    internal val previousAlternativeBefore: SavedAlternativeRow?,
+    internal val agreementChanged: Boolean,
+    internal val agreementBefore: SavedAgreementRow?,
+    internal val outboxChanged: Boolean,
+    internal val outboxBefore: SavedOutboxRow?,
+)
 
 /** The Kavita server of this app (one address only, by design), with the [marked] libraries. */
 data class StoredServer(val id: String, val address: String, val marked: List<Int>)
@@ -389,6 +436,308 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
     fun forgetAlternative(alternative: StoredAlternative) {
         val versionId = database.chapterQueries.versionOfChapter(alternative.chapterId).executeAsOne()
         database.alternativePositionQueries.forget(versionId, alternative.reason)
+    }
+
+    /**
+     * Settles a same-chapter image conflict for [side], keeping the unchosen position aside under
+     * [CONFLICT] and updating agreement and outbox. Leaves the reading state untouched and returns
+     * a snapshot so [undoConflictChoice] restores only what changed.
+     */
+    fun resolveConflict(
+        chapterId: String,
+        remotePage: Int,
+        pageCount: Int,
+        serverAt: String?,
+        at: Instant,
+        side: ConflictSide,
+    ): ConflictChoiceUndo = database.transactionWithResult {
+        val versionId = database.chapterQueries.versionOfChapter(chapterId).executeAsOne()
+        val hadProgressRow = hasProgress(chapterId)
+        val progressBefore = progress(chapterId)
+        val resumeBefore = database.workResumeQueries.resumeOfVersion(versionId).executeAsOneOrNull()
+        val conflictBefore = database.alternativePositionQueries.ofVersion(versionId).executeAsList()
+            .firstOrNull { it.reason == CONFLICT }
+            ?.let { SavedAlternativeRow(it.chapter_id, it.page, it.total, it.at, it.device) }
+        val agreementBefore = database.progressAgreementQueries.ofChapter(chapterId).executeAsOneOrNull()
+            ?.let { SavedAgreementRow(it.page, it.book_scroll_id, it.server_at, it.own_reread, it.local_cfi) }
+        val outboxBefore = database.progressOutboxQueries.ofChapter(chapterId).executeAsOneOrNull()
+            ?.let { SavedOutboxRow(it.page, it.book_scroll_id, it.local_cfi, it.state, it.queued_at) }
+        when (side) {
+            ConflictSide.HERE -> {
+                keepAside(versionId, CONFLICT, chapterId, KavitaProgress.fromRemote(remotePage, pageCount, at))
+                agree(chapterId, remotePage, serverAt, ownReread = false)
+                ConflictChoiceUndo(
+                    versionId = versionId,
+                    chapterId = chapterId,
+                    progressChanged = false,
+                    hadProgressRow = hadProgressRow,
+                    progressBefore = progressBefore,
+                    resumeChanged = false,
+                    resumeBefore = resumeBefore,
+                    conflictAlternativeChanged = true,
+                    conflictAlternativeBefore = conflictBefore,
+                    previousAlternativeChanged = false,
+                    previousAlternativeBefore = null,
+                    agreementChanged = true,
+                    agreementBefore = agreementBefore,
+                    outboxChanged = true,
+                    outboxBefore = outboxBefore,
+                )
+            }
+            ConflictSide.REMOTE -> {
+                val keptLocal = progressBefore.position?.strip()?.takeIf { it.page > 0 }
+                keptLocal?.let { keepAside(versionId, CONFLICT, chapterId, it) }
+                val position = KavitaProgress.fromRemote(remotePage, pageCount, at)
+                val mark = progressBefore.readMark ?: ReadMark(at, ReadMarkSource.KAVITA).takeIf { KavitaProgress.isRead(remotePage, pageCount) }
+                writeProgress(chapterId, progressBefore.copy(readMark = mark, position = position))
+                database.workResumeQueries.save(versionId, chapterId)
+                agree(chapterId, remotePage, serverAt, ownReread = false)
+                ConflictChoiceUndo(
+                    versionId = versionId,
+                    chapterId = chapterId,
+                    progressChanged = true,
+                    hadProgressRow = hadProgressRow,
+                    progressBefore = progressBefore,
+                    resumeChanged = true,
+                    resumeBefore = resumeBefore,
+                    conflictAlternativeChanged = keptLocal != null,
+                    conflictAlternativeBefore = conflictBefore,
+                    previousAlternativeChanged = false,
+                    previousAlternativeBefore = null,
+                    agreementChanged = true,
+                    agreementBefore = agreementBefore,
+                    outboxChanged = true,
+                    outboxBefore = outboxBefore,
+                )
+            }
+        }
+    }
+
+    /**
+     * Settles a same-chapter book conflict for [side]. A book's other place is not kept aside
+     * because alternative_position counts images only. Leaves the reading state untouched and
+     * returns a snapshot so [undoConflictChoice] restores only what changed.
+     */
+    fun resolveTextConflict(
+        chapterId: String,
+        place: KavitaPlace,
+        pageCount: Int,
+        serverAt: String?,
+        at: Instant,
+        side: ConflictSide,
+    ): ConflictChoiceUndo = database.transactionWithResult {
+        val versionId = database.chapterQueries.versionOfChapter(chapterId).executeAsOne()
+        val hadProgressRow = hasProgress(chapterId)
+        val progressBefore = progress(chapterId)
+        val resumeBefore = database.workResumeQueries.resumeOfVersion(versionId).executeAsOneOrNull()
+        val agreementBefore = database.progressAgreementQueries.ofChapter(chapterId).executeAsOneOrNull()
+            ?.let { SavedAgreementRow(it.page, it.book_scroll_id, it.server_at, it.own_reread, it.local_cfi) }
+        val outboxBefore = database.progressOutboxQueries.ofChapter(chapterId).executeAsOneOrNull()
+            ?.let { SavedOutboxRow(it.page, it.book_scroll_id, it.local_cfi, it.state, it.queued_at) }
+        when (side) {
+            ConflictSide.HERE -> {
+                // Keep the outbox intact so this device's queued marker and CFI go on the next sync.
+                database.progressAgreementQueries.agree(chapterId, place.page.toLong(), place.marker, serverAt, 0L, null)
+                ConflictChoiceUndo(
+                    versionId = versionId,
+                    chapterId = chapterId,
+                    progressChanged = false,
+                    hadProgressRow = hadProgressRow,
+                    progressBefore = progressBefore,
+                    resumeChanged = false,
+                    resumeBefore = resumeBefore,
+                    conflictAlternativeChanged = false,
+                    conflictAlternativeBefore = null,
+                    previousAlternativeChanged = false,
+                    previousAlternativeBefore = null,
+                    agreementChanged = true,
+                    agreementBefore = agreementBefore,
+                    outboxChanged = false,
+                    outboxBefore = outboxBefore,
+                )
+            }
+            ConflictSide.REMOTE -> {
+                val remote = KavitaText.fromRemote(place, pageCount, at)
+                if (remote == null) {
+                    return@transactionWithResult ConflictChoiceUndo(
+                        versionId = versionId,
+                        chapterId = chapterId,
+                        progressChanged = false,
+                        hadProgressRow = hadProgressRow,
+                        progressBefore = progressBefore,
+                        resumeChanged = false,
+                        resumeBefore = resumeBefore,
+                        conflictAlternativeChanged = false,
+                        conflictAlternativeBefore = null,
+                        previousAlternativeChanged = false,
+                        previousAlternativeBefore = null,
+                        agreementChanged = false,
+                        agreementBefore = agreementBefore,
+                        outboxChanged = false,
+                        outboxBefore = outboxBefore,
+                    )
+                }
+                val mark = progressBefore.readMark ?: ReadMark(at, ReadMarkSource.KAVITA).takeIf { remote.read }
+                writeProgress(chapterId, progressBefore.copy(readMark = mark, position = remote.position))
+                database.workResumeQueries.save(versionId, chapterId)
+                agree(chapterId, place.page, serverAt, ownReread = false, place.marker, remote.position.cfi)
+                ConflictChoiceUndo(
+                    versionId = versionId,
+                    chapterId = chapterId,
+                    progressChanged = true,
+                    hadProgressRow = hadProgressRow,
+                    progressBefore = progressBefore,
+                    resumeChanged = true,
+                    resumeBefore = resumeBefore,
+                    conflictAlternativeChanged = false,
+                    conflictAlternativeBefore = null,
+                    previousAlternativeChanged = false,
+                    previousAlternativeBefore = null,
+                    agreementChanged = true,
+                    agreementBefore = agreementBefore,
+                    outboxChanged = true,
+                    outboxBefore = outboxBefore,
+                )
+            }
+        }
+    }
+
+    /**
+     * Settles a cross-chapter conflict (contract, case 5) on the Work screen, moving the unchosen
+     * position to [PREVIOUS] so it stays recoverable while ending the conflict. Leaves the reading
+     * state untouched and returns a snapshot so [undoConflictChoice] restores only what changed.
+     */
+    fun resolveCrossChapterConflict(
+        hereChapterId: String,
+        conflict: StoredAlternative,
+        side: ConflictSide,
+    ): ConflictChoiceUndo = database.transactionWithResult {
+        val versionId = database.chapterQueries.versionOfChapter(conflict.chapterId).executeAsOne()
+        val hadProgressRow = hasProgress(conflict.chapterId)
+        val progressBefore = progress(conflict.chapterId)
+        val resumeBefore = database.workResumeQueries.resumeOfVersion(versionId).executeAsOneOrNull()
+        val alternatives = database.alternativePositionQueries.ofVersion(versionId).executeAsList()
+        val conflictBefore = alternatives.firstOrNull { it.reason == CONFLICT }
+            ?.let { SavedAlternativeRow(it.chapter_id, it.page, it.total, it.at, it.device) }
+        val previousBefore = alternatives.firstOrNull { it.reason == PREVIOUS }
+            ?.let { SavedAlternativeRow(it.chapter_id, it.page, it.total, it.at, it.device) }
+        when (side) {
+            ConflictSide.HERE -> {
+                val resumeChanged = resumeBefore != hereChapterId
+                if (resumeChanged) database.workResumeQueries.save(versionId, hereChapterId)
+                database.alternativePositionQueries.forget(versionId, CONFLICT)
+                keepAside(
+                    versionId,
+                    PREVIOUS,
+                    conflict.chapterId,
+                    StripPosition(conflict.page, conflict.total, conflict.at, conflict.device),
+                )
+                ConflictChoiceUndo(
+                    versionId = versionId,
+                    chapterId = conflict.chapterId,
+                    progressChanged = false,
+                    hadProgressRow = hadProgressRow,
+                    progressBefore = progressBefore,
+                    resumeChanged = resumeChanged,
+                    resumeBefore = resumeBefore,
+                    conflictAlternativeChanged = true,
+                    conflictAlternativeBefore = conflictBefore,
+                    previousAlternativeChanged = true,
+                    previousAlternativeBefore = previousBefore,
+                    agreementChanged = false,
+                    agreementBefore = null,
+                    outboxChanged = false,
+                    outboxBefore = null,
+                )
+            }
+            ConflictSide.REMOTE -> {
+                val position = StripPosition(conflict.page, conflict.total, conflict.at, conflict.device)
+                val fromKavita = conflict.device == KavitaProgress.DEVICE && position.isAtEnd
+                val mark = progressBefore.readMark ?: ReadMark(conflict.at, ReadMarkSource.KAVITA).takeIf { fromKavita }
+                writeProgress(conflict.chapterId, progressBefore.copy(readMark = mark, position = position))
+                database.workResumeQueries.save(versionId, conflict.chapterId)
+                database.alternativePositionQueries.forget(versionId, CONFLICT)
+                // Moving the unchosen local position to PREVIOUS settles the conflict while keeping it available.
+                val localPosition = (progress(hereChapterId).position as? StripPosition)?.takeIf { it.page > 0 }
+                if (localPosition != null) {
+                    keepAside(versionId, PREVIOUS, hereChapterId, localPosition)
+                }
+                ConflictChoiceUndo(
+                    versionId = versionId,
+                    chapterId = conflict.chapterId,
+                    progressChanged = true,
+                    hadProgressRow = hadProgressRow,
+                    progressBefore = progressBefore,
+                    resumeChanged = true,
+                    resumeBefore = resumeBefore,
+                    conflictAlternativeChanged = true,
+                    conflictAlternativeBefore = conflictBefore,
+                    previousAlternativeChanged = localPosition != null,
+                    previousAlternativeBefore = previousBefore,
+                    agreementChanged = false,
+                    agreementBefore = null,
+                    outboxChanged = false,
+                    outboxBefore = null,
+                )
+            }
+        }
+    }
+
+    /** Restores only the rows changed by a conflict choice, leaving all other tables untouched. */
+    fun undoConflictChoice(undo: ConflictChoiceUndo) = database.transaction {
+        if (undo.progressChanged) {
+            if (undo.hadProgressRow) {
+                writeProgress(undo.chapterId, undo.progressBefore)
+            } else {
+                database.chapterProgressQueries.forget(undo.chapterId)
+            }
+        }
+        if (undo.resumeChanged) {
+            val resume = undo.resumeBefore
+            if (resume != null) {
+                database.workResumeQueries.save(undo.versionId, resume)
+            } else {
+                database.workResumeQueries.clear(undo.versionId)
+            }
+        }
+        if (undo.conflictAlternativeChanged) {
+            restoreAlternative(undo.versionId, CONFLICT, undo.conflictAlternativeBefore)
+        }
+        if (undo.previousAlternativeChanged) {
+            restoreAlternative(undo.versionId, PREVIOUS, undo.previousAlternativeBefore)
+        }
+        if (undo.agreementChanged) {
+            val agreement = undo.agreementBefore
+            if (agreement != null) {
+                database.progressAgreementQueries.agree(
+                    undo.chapterId, agreement.page, agreement.bookScrollId, agreement.serverAt,
+                    agreement.ownReread, agreement.localCfi,
+                )
+            } else {
+                database.progressAgreementQueries.forget(undo.chapterId)
+            }
+        }
+        if (undo.outboxChanged) {
+            val outbox = undo.outboxBefore
+            if (outbox != null) {
+                database.progressOutboxQueries.queue(
+                    undo.chapterId, outbox.page, outbox.bookScrollId, outbox.localCfi,
+                    outbox.state, outbox.queuedAt,
+                )
+            } else {
+                database.progressOutboxQueries.clear(undo.chapterId)
+            }
+        }
+    }
+
+    private fun restoreAlternative(versionId: String, reason: String, row: SavedAlternativeRow?) {
+        if (row != null) {
+            database.alternativePositionQueries.keep(
+                versionId, reason, row.chapterId, row.page, row.total, row.at, row.device,
+            )
+        } else {
+            database.alternativePositionQueries.forget(versionId, reason)
+        }
     }
 
     /**

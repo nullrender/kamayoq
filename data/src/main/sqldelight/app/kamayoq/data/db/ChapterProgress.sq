@@ -43,6 +43,9 @@ INSERT OR REPLACE INTO chapter_progress
      position_fraction, position_cfi)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
+forget:
+DELETE FROM chapter_progress WHERE chapter_id = ?;
+
 deleteOrigin:
 DELETE FROM chapter_progress
 WHERE chapter_id IN (

@@ -10,6 +10,9 @@ CREATE TABLE work_resume (
 save:
 INSERT OR REPLACE INTO work_resume (version_id, chapter_id) VALUES (?, ?);
 
+clear:
+DELETE FROM work_resume WHERE version_id = ?;
+
 resumeOfWork:
 SELECT chapter.id, work_version.work_id, chapter.path, chapter.name, chapter.kind, chapter.number, chapter.format,
     -- Kept even when the file is gone, so reading resumes there if it comes back (rule E1).

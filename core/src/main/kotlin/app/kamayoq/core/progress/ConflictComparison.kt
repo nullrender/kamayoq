@@ -34,5 +34,21 @@ data class ConflictBadges(
  * and which is further ahead, as information only.
  */
 object ConflictComparison {
-    fun compare(here: ConflictPoint, remote: ConflictPoint): ConflictBadges = ConflictBadges.NONE
+    fun compare(here: ConflictPoint, remote: ConflictPoint): ConflictBadges {
+        val moreRecent = when {
+            here.at == null || remote.at == null -> null
+            here.at.isAfter(remote.at) -> ConflictSide.HERE
+            remote.at.isAfter(here.at) -> ConflictSide.REMOTE
+            else -> null
+        }
+        val furtherAhead = when {
+            here.chapterOrder != remote.chapterOrder ->
+                if (here.chapterOrder > remote.chapterOrder) ConflictSide.HERE else ConflictSide.REMOTE
+            here.place == null || remote.place == null -> null
+            here.place > remote.place -> ConflictSide.HERE
+            remote.place > here.place -> ConflictSide.REMOTE
+            else -> null
+        }
+        return ConflictBadges(moreRecent = moreRecent, furtherAhead = furtherAhead)
+    }
 }

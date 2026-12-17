@@ -78,6 +78,9 @@ import app.kamayoq.core.library.PublicationStatus
 import app.kamayoq.core.library.WorkDetails
 import app.kamayoq.core.progress.BasisPoints
 import app.kamayoq.core.progress.ChapterProgress
+import app.kamayoq.core.progress.ConflictComparison
+import app.kamayoq.core.progress.ConflictPoint
+import app.kamayoq.core.progress.ConflictSide
 import app.kamayoq.core.progress.ReadingPosition
 import app.kamayoq.core.progress.ReadingState
 import app.kamayoq.core.progress.StripPosition
@@ -133,6 +136,7 @@ internal fun WorkScreen(
     var chapters by remember(workId) { mutableStateOf<List<ChapterRow>>(emptyList()) }
     var resume by remember(workId) { mutableStateOf<StoredChapter?>(null) }
     var others by remember(workId) { mutableStateOf<List<StoredAlternative>>(emptyList()) }
+    var othersLoaded by remember(workId) { mutableStateOf(false) }
     var usedOther by remember(workId) { mutableStateOf(0) }
     // The questions of files that changed edition; answering one loads the work again.
     var offers by remember(workId) { mutableStateOf<List<EditionOffer>>(emptyList()) }
@@ -144,6 +148,7 @@ internal fun WorkScreen(
     // Raised by each change of state, so the screen reads it again from the store.
     var stateVersion by remember(workId) { mutableStateOf(0) }
     var choosingState by rememberSaveable(workId) { mutableStateOf(false) }
+    var choosingConflict by rememberSaveable(workId) { mutableStateOf(false) }
     // Choosing chapters to mark (board SinteseObra, "Selecionar capítulos"); kept as the screen is recreated.
     var selecting by rememberSaveable(workId) { mutableStateOf(false) }
     var selection by rememberSaveable(workId) { mutableStateOf(ArrayList<String>()) }
@@ -303,6 +308,7 @@ internal fun WorkScreen(
         chapters = loaded.second
         resume = loaded.third
         others = withContext(Dispatchers.IO) { store.alternatives(workId) }
+        othersLoaded = true
         offers = withContext(Dispatchers.IO) { store.editionOffers(workId) }
         details = withContext(Dispatchers.IO) { store.details(workId) }
         // An image that does not decode leaves the provisional cover.
@@ -347,6 +353,83 @@ internal fun WorkScreen(
         // The two sides went to different chapters: where to reopen is the person's (contract, case 5).
         val crossing = others.firstOrNull { it.reason == LibraryStore.CONFLICT && resume != null && it.chapterId != resume?.id }
         val here = resume
+        LaunchedEffect(othersLoaded, crossing) {
+            // Only clear after alternatives are loaded so screen rotation keeps an open sheet.
+            if (othersLoaded && crossing == null) choosingConflict = false
+        }
+        if (choosingConflict && crossing != null && here != null) {
+            val hereRow = chapters.firstOrNull { it.chapter.id == here.id }
+            val herePos = hereRow?.progress?.position
+            val herePlaceText = when (herePos) {
+                is StripPosition -> stringResource(
+                    R.string.conflict_chapter_position,
+                    here.name,
+                    conflictPositionText(herePos.page, herePos.totalPages, sections = false),
+                )
+                is TextPosition -> stringResource(
+                    R.string.conflict_chapter_position,
+                    here.name,
+                    conflictPositionText(herePos.section, herePos.sections, sections = true),
+                )
+                null -> here.name
+            }
+            val remotePlaceText = stringResource(
+                R.string.conflict_chapter_position,
+                crossing.chapterName,
+                conflictPositionText(crossing.page, crossing.total, sections = false),
+            )
+            val hereOrder = chapters.indexOfFirst { it.chapter.id == here.id }.coerceAtLeast(0)
+            val remoteOrder = chapters.indexOfFirst { it.chapter.id == crossing.chapterId }.coerceAtLeast(0)
+            val herePointPlace = when (herePos) {
+                is StripPosition -> herePos.page
+                is TextPosition -> herePos.section
+                null -> null
+            }
+            val badges = ConflictComparison.compare(
+                here = ConflictPoint(at = herePos?.at, chapterOrder = hereOrder, place = herePointPlace),
+                remote = ConflictPoint(at = crossing.at, chapterOrder = remoteOrder, place = crossing.page),
+            )
+            val unknownDate = stringResource(R.string.conflict_date_unknown)
+            ConflictSheet(
+                here = ConflictOption(
+                    side = ConflictSide.HERE,
+                    position = herePlaceText,
+                    date = herePos?.at?.let { conflictDateText(it) } ?: unknownDate,
+                    device = stringResource(R.string.conflict_device_this),
+                    moreRecent = badges.moreRecent == ConflictSide.HERE,
+                    furtherAhead = badges.furtherAhead == ConflictSide.HERE,
+                ),
+                remote = ConflictOption(
+                    side = ConflictSide.REMOTE,
+                    position = remotePlaceText,
+                    date = conflictDateText(crossing.at),
+                    device = stringResource(R.string.conflict_device_other),
+                    moreRecent = badges.moreRecent == ConflictSide.REMOTE,
+                    furtherAhead = badges.furtherAhead == ConflictSide.REMOTE,
+                ),
+                book = false,
+                onConfirm = { side ->
+                    choosingConflict = false
+                    val chosenPlace = if (side == ConflictSide.HERE) herePlaceText else remotePlaceText
+                    scope.launch {
+                        val undo = withContext(Dispatchers.IO) {
+                            store.resolveCrossChapterConflict(here.id, crossing, side)
+                        }
+                        usedOther++
+                        val message = resources.getString(
+                            if (side == ConflictSide.HERE) R.string.conflict_kept_here else R.string.conflict_used_kavita,
+                            chosenPlace,
+                        )
+                        val answer = notices.showUndoNotice(message, resources.getString(R.string.undo))
+                        if (answer == SnackbarResult.ActionPerformed) {
+                            withContext(Dispatchers.IO) { store.undoConflictChoice(undo) }
+                            usedOther++
+                        }
+                    }
+                },
+                onDecideLater = { choosingConflict = false },
+            )
+        }
         if (downloadSheet && canDownload) {
             val resumeAt = chapters.indexOfFirst { it.chapter.id == resume?.id }.coerceAtLeast(0)
             // Only what the reader opens is offered, so each option counts what would come.
@@ -492,22 +575,11 @@ internal fun WorkScreen(
             if (details.tags.isNotEmpty()) item(key = "tags") { WorkTags(details.tags) }
             item(key = "continue") {
                 if (crossing != null && here != null) {
-                    Column {
-                        Text(stringResource(R.string.conflict_title), modifier = Modifier.padding(16.dp))
-                        OutlinedButton(onClick = { onOpenChapter(here.id) }, modifier = Modifier.padding(horizontal = 16.dp)) {
-                            Text(stringResource(R.string.conflict_here, here.name))
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                scope.launch {
-                                    withContext(Dispatchers.IO) { store.useAlternative(workId, crossing) }
-                                    onOpenChapter(crossing.chapterId)
-                                }
-                            },
-                            modifier = Modifier.padding(16.dp),
-                        ) {
-                            Text(stringResource(R.string.conflict_kavita, crossing.chapterName))
-                        }
+                    Button(
+                        onClick = { choosingConflict = true },
+                        modifier = Modifier.padding(16.dp).sizeIn(minHeight = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.conflict_where_to_continue))
                     }
                 } else if (target != null) {
                     Button(onClick = { onOpenChapter(target.id) }, modifier = Modifier.padding(16.dp)) {
