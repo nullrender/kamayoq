@@ -2,6 +2,7 @@ package app.kamayoq.android
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.res.Resources
 import android.net.Uri
 import android.os.Build
 import android.util.Log
@@ -123,6 +124,38 @@ private data class LoadedCrossChapterConflict(
     val remoteOrder: Int,
 )
 
+private fun loadCrossChapterConflict(store: LibraryStore, workId: String): LoadedCrossChapterConflict? {
+    val crossing = store.openConflicts()[workId] ?: return null
+    val here = store.resumeChapter(workId)?.takeIf { it.present } ?: return null
+    val chapters = store.chapters(workId)
+    return LoadedCrossChapterConflict(
+        workId = workId,
+        hereChapter = here,
+        herePosition = store.progress(here.id).position,
+        hereOrder = chapters.indexOfFirst { it.id == here.id }.coerceAtLeast(0),
+        remote = crossing,
+        remoteOrder = chapters.indexOfFirst { it.id == crossing.chapterId }.coerceAtLeast(0),
+    )
+}
+
+private suspend fun resolveCrossChapterConflict(
+    store: LibraryStore,
+    resources: Resources,
+    conflict: LoadedCrossChapterConflict,
+    side: ConflictSide,
+    chosenPlace: String,
+): PendingConflictUndo {
+    val undo = withContext(Dispatchers.IO) {
+        store.resolveCrossChapterConflict(conflict.hereChapter.id, conflict.remote, side)
+    }
+    val chosenChapterId = if (side == ConflictSide.HERE) conflict.hereChapter.id else conflict.remote.chapterId
+    val message = resources.getString(
+        if (side == ConflictSide.HERE) R.string.conflict_kept_here else R.string.conflict_used_kavita,
+        chosenPlace,
+    )
+    return PendingConflictUndo(chosenChapterId, message, undo)
+}
+
 /**
  * The first percurso's screens: choose the folder, see its works, see a work's chapters and the
  * files the folder convention left out. The folder is read again each time the app opens.
@@ -177,6 +210,10 @@ fun LibraryApp(
     // Work whose cross-chapter conflict sheet was opened by tapping a disputed chapter in Home's Arrived.
     var homeConflictWorkId by rememberSaveable { mutableStateOf<String?>(null) }
     var homeConflict by remember { mutableStateOf<LoadedCrossChapterConflict?>(null) }
+    // Cross-chapter conflict sheet opened when the reader moves into one of the two disputed chapters.
+    var readerConflictOpen by rememberSaveable { mutableStateOf(false) }
+    var readerConflict by remember { mutableStateOf<LoadedCrossChapterConflict?>(null) }
+    var readerChapterCheck by remember { mutableStateOf<Job?>(null) }
     var pendingConflictUndo by remember { mutableStateOf<PendingConflictUndo?>(null) }
     var showIgnored by rememberSaveable { mutableStateOf(false) }
     var showKavita by rememberSaveable { mutableStateOf(false) }
@@ -637,24 +674,28 @@ fun LibraryApp(
             homeConflict = null
             return@LaunchedEffect
         }
-        val loaded = withContext(Dispatchers.IO) {
-            val here = store.resumeChapter(id)?.takeIf { it.present } ?: return@withContext null
-            val crossing = store.openConflicts()[id] ?: return@withContext null
-            val chapters = store.chapters(id)
-            LoadedCrossChapterConflict(
-                workId = id,
-                hereChapter = here,
-                herePosition = store.progress(here.id).position,
-                hereOrder = chapters.indexOfFirst { it.id == here.id }.coerceAtLeast(0),
-                remote = crossing,
-                remoteOrder = chapters.indexOfFirst { it.id == crossing.chapterId }.coerceAtLeast(0),
-            )
-        }
+        val loaded = withContext(Dispatchers.IO) { loadCrossChapterConflict(store, id) }
         if (loaded == null) {
             homeConflictWorkId = null
             homeConflict = null
         } else {
             homeConflict = loaded
+        }
+    }
+    LaunchedEffect(readerConflictOpen, openWorkId, readingChapterId) {
+        val id = openWorkId
+        if (!readerConflictOpen || id == null || readingChapterId == null) {
+            readerConflictOpen = false
+            readerConflict = null
+            return@LaunchedEffect
+        }
+        if (readerConflict?.workId == id) return@LaunchedEffect
+        val loaded = withContext(Dispatchers.IO) { loadCrossChapterConflict(store, id) }
+        if (loaded == null) {
+            readerConflictOpen = false
+            readerConflict = null
+        } else {
+            readerConflict = loaded
         }
     }
     LaunchedEffect(tab, openWorkId, readingChapterId) {
@@ -717,6 +758,10 @@ fun LibraryApp(
     when {
         workId != null && chapterId != null -> {
             val close: () -> Unit = {
+                readerChapterCheck?.cancel()
+                readerChapterCheck = null
+                readerConflictOpen = false
+                readerConflict = null
                 pendingConflictUndo = null
                 readingChapterId = null
                 // The reader opened from Home goes back to Home, not to the Work screen (FEATURES, part 1).
@@ -730,7 +775,14 @@ fun LibraryApp(
                     progressVersion++
                 }
             }
+            val activeReaderConflict = readerConflict?.takeIf { readerConflictOpen && it.workId == workId }
+            val dismissReaderConflict: () -> Unit = {
+                readerConflictOpen = false
+                readerConflict = null
+            }
             BackHandler(onBack = close)
+            // Back closes the conflict sheet first, leaving the reader where it was.
+            BackHandler(enabled = activeReaderConflict != null, onBack = dismissReaderConflict)
             ReaderHost(
                 store = store,
                 opening = opening,
@@ -739,14 +791,49 @@ fun LibraryApp(
                 deviceId = deviceId,
                 workId = workId,
                 chapterId = chapterId,
-                onOpenChapter = {
-                    pendingConflictUndo = null
-                    readingChapterId = it
+                onOpenChapter = { requested ->
+                    readerChapterCheck?.cancel()
+                    readerChapterCheck = scope.launch {
+                        opening.turns.waitForSaves()
+                        val loaded = withContext(Dispatchers.IO) { loadCrossChapterConflict(store, workId) }
+                        if (openWorkId != workId || readingChapterId != chapterId) return@launch
+                        if (loaded != null && (requested == loaded.hereChapter.id || requested == loaded.remote.chapterId)) {
+                            readerConflict = loaded
+                            readerConflictOpen = true
+                        } else {
+                            pendingConflictUndo = null
+                            readerConflictOpen = false
+                            readerConflict = null
+                            readingChapterId = requested
+                        }
+                    }
                 },
                 onBack = close,
                 initialConflictUndo = pendingConflictUndo,
                 onConsumeConflictUndo = { pendingConflictUndo = null },
             )
+            if (activeReaderConflict != null) {
+                CrossChapterConflictSheet(
+                    hereChapter = activeReaderConflict.hereChapter,
+                    herePosition = activeReaderConflict.herePosition,
+                    hereOrder = activeReaderConflict.hereOrder,
+                    remote = activeReaderConflict.remote,
+                    remoteOrder = activeReaderConflict.remoteOrder,
+                    onConfirm = { side, chosenPlace ->
+                        readerChapterCheck?.cancel()
+                        readerChapterCheck = null
+                        dismissReaderConflict()
+                        scope.launch {
+                            opening.turns.waitForSaves()
+                            val pending = resolveCrossChapterConflict(store, homeResources, activeReaderConflict, side, chosenPlace)
+                            if (openWorkId != workId || readingChapterId != chapterId) return@launch
+                            pendingConflictUndo = pending
+                            readingChapterId = pending.chapterId
+                        }
+                    },
+                    onDecideLater = dismissReaderConflict,
+                )
+            }
         }
         workId != null -> {
             BackHandler {
@@ -1043,29 +1130,14 @@ fun LibraryApp(
                         homeConflictWorkId = null
                         homeConflict = null
                         scope.launch {
-                            val undo = withContext(Dispatchers.IO) {
-                                store.resolveCrossChapterConflict(
-                                    activeHomeConflict.hereChapter.id,
-                                    activeHomeConflict.remote,
-                                    side,
-                                )
-                            }
-                            val chosenChapterId = if (side == ConflictSide.HERE) {
-                                activeHomeConflict.hereChapter.id
-                            } else {
-                                activeHomeConflict.remote.chapterId
-                            }
-                            val message = homeResources.getString(
-                                if (side == ConflictSide.HERE) R.string.conflict_kept_here else R.string.conflict_used_kavita,
-                                chosenPlace,
-                            )
-                            pendingConflictUndo = PendingConflictUndo(chosenChapterId, message, undo)
+                            val pending = resolveCrossChapterConflict(store, homeResources, activeHomeConflict, side, chosenPlace)
+                            pendingConflictUndo = pending
                             openConflictSheet = false
                             readerFromHome = true
                             homeReadingWork = activeHomeConflict.workId
                             homeReadingSince = System.currentTimeMillis()
                             openWorkId = activeHomeConflict.workId
-                            readingChapterId = chosenChapterId
+                            readingChapterId = pending.chapterId
                         }
                     },
                     onDecideLater = {
