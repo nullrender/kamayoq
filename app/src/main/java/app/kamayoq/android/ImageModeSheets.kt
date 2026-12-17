@@ -29,7 +29,7 @@ import app.kamayoq.core.reader.ImageModeSettings
 import app.kamayoq.core.reader.ImageScope
 
 @Composable
-private fun ImageModeChoice.name(): String = when (this) {
+internal fun ImageModeChoice.name(): String = when (this) {
     ImageModeChoice.AUTOMATIC -> stringResource(R.string.reader_image_mode_automatic)
     else -> checkNotNull(mode).label()
 }
@@ -103,19 +103,30 @@ internal fun ImageSettingsContent(
     onSettings: (ImageModeSettings) -> Unit,
 ) {
     // This work first, as on the board: the quick sheet and this one agree on what a touch changes.
-    var scope by rememberSaveable { mutableStateOf(ImageScope.THIS_WORK) }
+    var savedScope by rememberSaveable { mutableStateOf(ImageScope.THIS_WORK) }
+    val scope = if (generalOnly) ImageScope.ALL_IMAGE_WORKS else savedScope
     val chosen = settings.chosen(scope)
     Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.reader_settings_description), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             TextButton(onClick = { onSettings(settings.restore(scope)) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(stringResource(if (scope == ImageScope.THIS_WORK) R.string.reader_image_restore_work else R.string.reader_image_restore_all))
+                Text(
+                    stringResource(
+                        when {
+                            generalOnly -> R.string.reader_restore_general_defaults
+                            scope == ImageScope.THIS_WORK -> R.string.reader_image_restore_work
+                            else -> R.string.reader_image_restore_all
+                        },
+                    ),
+                )
             }
         }
-        Label(stringResource(R.string.reader_scope))
-        Choices {
-            Choice(scope == ImageScope.THIS_WORK, stringResource(R.string.reader_scope_work), Modifier.weight(1f)) { scope = ImageScope.THIS_WORK }
-            Choice(scope == ImageScope.ALL_IMAGE_WORKS, stringResource(R.string.reader_image_scope_all), Modifier.weight(1f)) { scope = ImageScope.ALL_IMAGE_WORKS }
+        if (!generalOnly) {
+            Label(stringResource(R.string.reader_scope))
+            Choices {
+                Choice(scope == ImageScope.THIS_WORK, stringResource(R.string.reader_scope_work), Modifier.weight(1f)) { savedScope = ImageScope.THIS_WORK }
+                Choice(scope == ImageScope.ALL_IMAGE_WORKS, stringResource(R.string.reader_image_scope_all), Modifier.weight(1f)) { savedScope = ImageScope.ALL_IMAGE_WORKS }
+            }
         }
         Note(
             stringResource(

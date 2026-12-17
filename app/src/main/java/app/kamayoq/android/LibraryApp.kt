@@ -9,6 +9,7 @@ import androidx.annotation.StringRes
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -66,6 +67,11 @@ import app.kamayoq.core.library.IgnoredFile
 import app.kamayoq.core.library.StateFilter
 import app.kamayoq.core.library.WorkType
 import app.kamayoq.core.progress.ReadingState
+import app.kamayoq.core.reader.ImageMode
+import app.kamayoq.core.reader.ImageModeChoice
+import app.kamayoq.core.reader.ImageModeSettings
+import app.kamayoq.core.reader.TextLookChoices
+import app.kamayoq.core.reader.TextSettings
 import app.kamayoq.data.BackupExport
 import app.kamayoq.data.BackupRestore
 import app.kamayoq.data.BackupResult
@@ -80,10 +86,13 @@ import app.kamayoq.data.WorkCovers
 import app.kamayoq.data.kavita.KavitaDisconnectSummary
 import app.kamayoq.data.kavita.StoredKavitaKey
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.time.Instant
@@ -155,6 +164,13 @@ fun LibraryApp(
     var showIgnored by rememberSaveable { mutableStateOf(false) }
     var showKavita by rememberSaveable { mutableStateOf(false) }
     var showAbout by rememberSaveable { mutableStateOf(false) }
+    var generalTextLook by remember { mutableStateOf(TextLookChoices.NONE) }
+    var generalImageMode by remember { mutableStateOf(ImageModeChoice.AUTOMATIC) }
+    var showTextSettings by rememberSaveable { mutableStateOf(false) }
+    var showImageSettings by rememberSaveable { mutableStateOf(false) }
+    // Serializes general reading default saves off the main thread in tap order.
+    val readingDefaultsLock = remember { Mutex() }
+    var readingDefaultsVersion by remember { mutableStateOf(0L) }
     var collapsed by rememberSaveable(stateSaver = COLLAPSED_SAVER) { mutableStateOf(emptySet<WorkType>()) }
     // Kept above the screens, so a work opened from the results comes back to them.
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -203,6 +219,42 @@ fun LibraryApp(
         downloadPreferences ?: DownloadPreferences(context.applicationContext)
     }
     var downloadWifiOnly by remember(downloads) { mutableStateOf(downloads.wifiOnly()) }
+
+    fun saveGeneralTextLook(look: TextLookChoices) {
+        readingDefaultsVersion++
+        generalTextLook = look
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            readingDefaultsLock.withLock {
+                withContext(Dispatchers.IO) {
+                    try {
+                        store.saveGeneralTextLook(look)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Saving the general text reader defaults failed", e)
+                    }
+                }
+            }
+        }
+    }
+
+    fun saveGeneralImageMode(mode: ImageModeChoice) {
+        readingDefaultsVersion++
+        generalImageMode = mode
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            readingDefaultsLock.withLock {
+                withContext(Dispatchers.IO) {
+                    try {
+                        store.saveGeneralImageMode(mode)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Saving the general image reader defaults failed", e)
+                    }
+                }
+            }
+        }
+    }
 
     fun backUp(current: Uri) {
         // The app's context: the backup may outlive this screen.
@@ -438,6 +490,21 @@ fun LibraryApp(
         }
         folderName = name
         folderBackupAt = latestBackup
+    }
+    LaunchedEffect(tab, readingChapterId, restoreResult, foregroundCount) {
+        if (tab != AppTab.SETTINGS) return@LaunchedEffect
+        val versionAtStart = readingDefaultsVersion
+        opening.turns.waitForSaves()
+        val (loadedText, loadedImage) = readingDefaultsLock.withLock {
+            withContext(Dispatchers.IO) {
+                store.generalTextLook() to store.generalImageMode()
+            }
+        }
+        // Only apply if no edit happened in Settings while reading from the store.
+        if (readingDefaultsVersion == versionAtStart) {
+            generalTextLook = loadedText
+            generalImageMode = loadedImage
+        }
     }
     LaunchedEffect(confirmingDisconnect) {
         if (confirmingDisconnect && disconnectSummary == null) {
@@ -762,66 +829,95 @@ fun LibraryApp(
                             onOpenedChange = { homeOpened = ArrayList(it) },
                             listState = homeList,
                         )
-                        AppTab.SETTINGS -> SettingsScreen(
-                            hasFolder = tree != null,
-                            folderReadable = folderReadable,
-                            backingUp = backups.running,
-                            backupResult = backups.result,
-                            backupPlace = backups.place,
-                            onChooseFolder = { picker.launch(null) },
-                            onOpenKavita = { showKavita = true },
-                            onBackUp = { currentTree?.let(::backUp) },
-                            kavitaConnected = kavitaConnected,
-                            disconnectingKavita = disconnectingKavita,
-                            disconnectedOutcome = disconnectedOutcome,
-                            disconnectSummary = disconnectSummary.takeIf { confirmingDisconnect },
-                            deleteWorksOnDisconnect = deleteWorksOnDisconnect,
-                            onAskDisconnectKavita = {
-                                if (!disconnectingKavita) {
+                        AppTab.SETTINGS -> {
+                            SettingsScreen(
+                                hasFolder = tree != null,
+                                folderReadable = folderReadable,
+                                backingUp = backups.running,
+                                backupResult = backups.result,
+                                backupPlace = backups.place,
+                                onChooseFolder = { picker.launch(null) },
+                                onOpenKavita = { showKavita = true },
+                                onBackUp = { currentTree?.let(::backUp) },
+                                kavitaConnected = kavitaConnected,
+                                disconnectingKavita = disconnectingKavita,
+                                disconnectedOutcome = disconnectedOutcome,
+                                disconnectSummary = disconnectSummary.takeIf { confirmingDisconnect },
+                                deleteWorksOnDisconnect = deleteWorksOnDisconnect,
+                                onAskDisconnectKavita = {
+                                    if (!disconnectingKavita) {
+                                        deleteWorksOnDisconnect = false
+                                        disconnectSummary = null
+                                        confirmingDisconnect = true
+                                    }
+                                },
+                                onDeleteWorksChange = { deleteWorksOnDisconnect = it },
+                                onConfirmDisconnectKavita = { disconnectKavita(deleteWorksOnDisconnect) },
+                                onDismissDisconnectKavita = {
+                                    confirmingDisconnect = false
                                     deleteWorksOnDisconnect = false
                                     disconnectSummary = null
-                                    confirmingDisconnect = true
-                                }
-                            },
-                            onDeleteWorksChange = { deleteWorksOnDisconnect = it },
-                            onConfirmDisconnectKavita = { disconnectKavita(deleteWorksOnDisconnect) },
-                            onDismissDisconnectKavita = {
-                                confirmingDisconnect = false
-                                deleteWorksOnDisconnect = false
-                                disconnectSummary = null
-                            },
-                            folderName = folderName,
-                            folderAccessLost = accessLost,
-                            folderAccessRefused = accessRefused,
-                            kavitaAddress = kavitaAddress,
-                            kavitaLastSyncAt = kavitaLastSyncAt,
-                            kavitaKeptWorks = kavitaKeptWorks,
-                            lastBackupAt = folderBackupAt,
-                            onOpenAbout = { showAbout = true },
-                            downloadWifiOnly = downloadWifiOnly,
-                            onDownloadWifiOnlyChange = { enabled ->
-                                downloads.setWifiOnly(enabled)
-                                downloadWifiOnly = enabled
-                            },
-                            stoppingFolder = stoppingFolder,
-                            stoppedFolderOutcome = stoppedFolderOutcome,
-                            stopFolderSummary = stopFolderSummary.takeIf { confirmingStopFolder },
-                            deleteProgressOnStopFolder = deleteProgressOnStopFolder,
-                            onAskStopWatchingFolder = {
-                                if (!stoppingFolder) {
+                                },
+                                folderName = folderName,
+                                folderAccessLost = accessLost,
+                                folderAccessRefused = accessRefused,
+                                kavitaAddress = kavitaAddress,
+                                kavitaLastSyncAt = kavitaLastSyncAt,
+                                kavitaKeptWorks = kavitaKeptWorks,
+                                lastBackupAt = folderBackupAt,
+                                onOpenAbout = { showAbout = true },
+                                downloadWifiOnly = downloadWifiOnly,
+                                onDownloadWifiOnlyChange = { enabled ->
+                                    downloads.setWifiOnly(enabled)
+                                    downloadWifiOnly = enabled
+                                },
+                                stoppingFolder = stoppingFolder,
+                                stoppedFolderOutcome = stoppedFolderOutcome,
+                                stopFolderSummary = stopFolderSummary.takeIf { confirmingStopFolder },
+                                deleteProgressOnStopFolder = deleteProgressOnStopFolder,
+                                onAskStopWatchingFolder = {
+                                    if (!stoppingFolder) {
+                                        deleteProgressOnStopFolder = false
+                                        stopFolderSummary = null
+                                        confirmingStopFolder = true
+                                    }
+                                },
+                                onDeleteProgressOnStopFolderChange = { deleteProgressOnStopFolder = it },
+                                onConfirmStopWatchingFolder = { stopWatchingFolder(deleteProgressOnStopFolder) },
+                                onDismissStopWatchingFolder = {
+                                    confirmingStopFolder = false
                                     deleteProgressOnStopFolder = false
                                     stopFolderSummary = null
-                                    confirmingStopFolder = true
-                                }
-                            },
-                            onDeleteProgressOnStopFolderChange = { deleteProgressOnStopFolder = it },
-                            onConfirmStopWatchingFolder = { stopWatchingFolder(deleteProgressOnStopFolder) },
-                            onDismissStopWatchingFolder = {
-                                confirmingStopFolder = false
-                                deleteProgressOnStopFolder = false
-                                stopFolderSummary = null
-                            },
-                        )
+                                },
+                                textLook = generalTextLook,
+                                imageMode = generalImageMode,
+                                onOpenTextSettings = {
+                                    showImageSettings = false
+                                    showTextSettings = true
+                                },
+                                onOpenImageSettings = {
+                                    showTextSettings = false
+                                    showImageSettings = true
+                                },
+                            )
+                            if (showTextSettings) {
+                                TextSettingsPanel(
+                                    settings = TextSettings(generalTextLook, own = null),
+                                    onSettings = { changed -> saveGeneralTextLook(changed.general) },
+                                    systemDark = isSystemInDarkTheme(),
+                                    onDismiss = { showTextSettings = false },
+                                    generalOnly = true,
+                                )
+                            }
+                            if (showImageSettings) {
+                                ImageSettingsSheet(
+                                    settings = ImageModeSettings(general = generalImageMode, own = null, detected = ImageMode.STRIP),
+                                    onSettings = { changed -> saveGeneralImageMode(changed.general) },
+                                    generalOnly = true,
+                                    onDismiss = { showImageSettings = false },
+                                )
+                            }
+                        }
                         AppTab.LIBRARY -> LibraryScreen(
                             rows = rows,
                             ignoredCount = ignored.size,

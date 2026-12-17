@@ -736,10 +736,12 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
     }
 
     /** The general text reader settings shared by every text work without settings of its own. */
-    fun generalTextLook(): TextLookChoices = TextLookChoices.NONE
+    fun generalTextLook(): TextLookChoices = generalLook()
 
     /** Saves [look] as the general text reader settings, leaving each work's own settings untouched. */
-    fun saveGeneralTextLook(look: TextLookChoices) {}
+    fun saveGeneralTextLook(look: TextLookChoices) = database.transaction {
+        writeGeneralLook(look)
+    }
 
     private fun generalLook(): TextLookChoices = database.textLookQueries.general().executeAsOneOrNull()?.let { row ->
         lookChoices(row.font, row.size, row.line_height, row.paragraph_spacing, row.margin, row.indent, row.justify, row.theme, row.footer)
@@ -783,25 +785,32 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
      * [detected], what the chapter being opened says (ImageModeDetection), worked out at each opening.
      */
     fun imageMode(workId: String, detected: ImageMode): ImageModeSettings = database.transactionWithResult {
-        // A name this version does not know reads as not chosen: the work opens instead of failing.
-        val general = database.imageLookQueries.general().executeAsOneOrNull()?.mode?.let(::imageChoice) ?: ImageModeChoice.AUTOMATIC
+        val general = generalImageMode()
         val own = database.imageLookQueries.ofWork(workId).executeAsOneOrNull()?.mode?.let(::imageChoice)
         ImageModeSettings(general, own, detected)
     }
 
     /** Keeps [settings]: the general choice for every image work, and the own one of [workId]. */
     fun saveImageMode(workId: String, settings: ImageModeSettings) = database.transaction {
-        database.imageLookQueries.ensureGeneral()
-        database.imageLookQueries.saveGeneral(settings.general.takeIf { it != ImageModeChoice.AUTOMATIC }?.wire)
+        writeGeneralImageMode(settings.general)
         database.imageLookQueries.ensureWork(workId)
         database.imageLookQueries.saveWork(settings.own?.wire, workId)
     }
 
     /** The general image reader mode shared by every image work without a mode of its own. */
-    fun generalImageMode(): ImageModeChoice = ImageModeChoice.AUTOMATIC
+    fun generalImageMode(): ImageModeChoice =
+        // A name this version does not know reads as not chosen: the work opens instead of failing.
+        database.imageLookQueries.general().executeAsOneOrNull()?.mode?.let(::imageChoice) ?: ImageModeChoice.AUTOMATIC
 
     /** Saves [mode] as the general image reader mode, leaving each work's own mode untouched. */
-    fun saveGeneralImageMode(mode: ImageModeChoice) {}
+    fun saveGeneralImageMode(mode: ImageModeChoice) = database.transaction {
+        writeGeneralImageMode(mode)
+    }
+
+    private fun writeGeneralImageMode(mode: ImageModeChoice) {
+        database.imageLookQueries.ensureGeneral()
+        database.imageLookQueries.saveGeneral(mode.takeIf { it != ImageModeChoice.AUTOMATIC }?.wire)
+    }
 
     private fun imageChoice(wire: String): ImageModeChoice? = ImageModeChoice.entries.find { it.wire == wire }
 

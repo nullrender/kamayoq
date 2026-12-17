@@ -18,6 +18,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -86,7 +87,7 @@ internal fun TextSettingsPanel(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         dragHandle = { SheetHandle() },
-        scrimColor = Color.Transparent,
+        scrimColor = if (generalOnly) BottomSheetDefaults.ScrimColor else Color.Transparent,
     ) {
         TextSettingsContent(settings, onSettings, type, flow, onFlow, touchExploration, hyphenates, systemDark, generalOnly)
     }
@@ -106,7 +107,8 @@ internal fun TextSettingsContent(
     generalOnly: Boolean = false,
 ) {
     // "All" first, as the design's default: a change made without looking at the selector reaches every text work.
-    var scope by rememberSaveable { mutableStateOf(TextScope.ALL_TEXT_WORKS) }
+    var savedScope by rememberSaveable { mutableStateOf(TextScope.ALL_TEXT_WORKS) }
+    val scope = if (generalOnly) TextScope.ALL_TEXT_WORKS else savedScope
     var tab by rememberSaveable { mutableStateOf(0) }
     var notice by remember { mutableStateOf<Pair<TextRestore, TextSettings?>?>(null) }
     val shown = settings.shown(scope)
@@ -120,6 +122,13 @@ internal fun TextSettingsContent(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.reader_panel_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             val restoreDescription = stringResource(if (scope == TextScope.ALL_TEXT_WORKS) R.string.reader_restore_all_description else R.string.reader_restore_work_description)
+            val restoreLabel = stringResource(
+                when {
+                    generalOnly -> R.string.reader_restore_general_defaults
+                    scope == TextScope.ALL_TEXT_WORKS -> R.string.reader_restore_all
+                    else -> R.string.reader_restore_work
+                },
+            )
             TextButton(
                 onClick = {
                     val before = settings
@@ -131,18 +140,21 @@ internal fun TextSettingsContent(
             ) {
                 // Its description is the fuller one; the short text would be read after it.
                 Text(
-                    stringResource(if (scope == TextScope.ALL_TEXT_WORKS) R.string.reader_restore_all else R.string.reader_restore_work),
+                    restoreLabel,
                     modifier = Modifier.clearAndSetSemantics {},
                 )
             }
         }
-        Label(stringResource(R.string.reader_scope))
-        Choices {
-            Choice(scope == TextScope.THIS_WORK, stringResource(R.string.reader_scope_work), Modifier.weight(1f)) { scope = TextScope.THIS_WORK }
-            Choice(scope == TextScope.ALL_TEXT_WORKS, stringResource(R.string.reader_scope_all), Modifier.weight(1f)) { scope = TextScope.ALL_TEXT_WORKS }
+        if (!generalOnly) {
+            Label(stringResource(R.string.reader_scope))
+            Choices {
+                Choice(scope == TextScope.THIS_WORK, stringResource(R.string.reader_scope_work), Modifier.weight(1f)) { savedScope = TextScope.THIS_WORK }
+                Choice(scope == TextScope.ALL_TEXT_WORKS, stringResource(R.string.reader_scope_all), Modifier.weight(1f)) { savedScope = TextScope.ALL_TEXT_WORKS }
+            }
         }
         Note(
             when {
+                generalOnly -> stringResource(R.string.reader_note_general_only)
                 scope == TextScope.ALL_TEXT_WORKS && ownNames != null -> stringResource(R.string.reader_note_all_own, ownNames)
                 scope == TextScope.ALL_TEXT_WORKS -> stringResource(R.string.reader_note_all)
                 ownNames != null -> stringResource(R.string.reader_note_work_own, ownNames)
@@ -157,8 +169,12 @@ internal fun TextSettingsContent(
             ) {
                 Text(
                     when (outcome) {
-                        TextRestore.GENERAL_DEFAULTS -> before?.own?.properties?.map { propertyName(it) }?.joinToString(", ")
-                            ?.let { stringResource(R.string.reader_restored_all_keeps, it) } ?: stringResource(R.string.reader_restored_all)
+                        TextRestore.GENERAL_DEFAULTS -> if (generalOnly) {
+                            stringResource(R.string.reader_restored_general_only)
+                        } else {
+                            before?.own?.properties?.map { propertyName(it) }?.joinToString(", ")
+                                ?.let { stringResource(R.string.reader_restored_all_keeps, it) } ?: stringResource(R.string.reader_restored_all)
+                        }
                         TextRestore.OWN_DISCARDED -> stringResource(R.string.reader_restored_work)
                         TextRestore.ALREADY_GENERAL -> stringResource(R.string.reader_already_general)
                     },
@@ -200,20 +216,22 @@ internal fun TextSettingsContent(
             }
             if (shown.justify && !hyphenates) Note(stringResource(R.string.reader_no_hyphenation))
         } else {
-            Label(stringResource(R.string.reader_mode))
-            Choices {
-                Choice(flow == ReaderFlow.SCROLL, stringResource(R.string.reader_mode_scroll), Modifier.weight(1f), enabled = !touchExploration) { onFlow(ReaderFlow.SCROLL) }
-                Choice(flow == ReaderFlow.PAGES, stringResource(R.string.reader_mode_pages), Modifier.weight(1f), enabled = !touchExploration) { onFlow(ReaderFlow.PAGES) }
+            if (!generalOnly) {
+                Label(stringResource(R.string.reader_mode))
+                Choices {
+                    Choice(flow == ReaderFlow.SCROLL, stringResource(R.string.reader_mode_scroll), Modifier.weight(1f), enabled = !touchExploration) { onFlow(ReaderFlow.SCROLL) }
+                    Choice(flow == ReaderFlow.PAGES, stringResource(R.string.reader_mode_pages), Modifier.weight(1f), enabled = !touchExploration) { onFlow(ReaderFlow.PAGES) }
+                }
+                Note(
+                    stringResource(
+                        when {
+                            touchExploration -> R.string.reader_mode_talkback
+                            type == WorkType.NOVELS -> R.string.reader_mode_default_novels
+                            else -> R.string.reader_mode_default_books
+                        },
+                    ),
+                )
             }
-            Note(
-                stringResource(
-                    when {
-                        touchExploration -> R.string.reader_mode_talkback
-                        type == WorkType.NOVELS -> R.string.reader_mode_default_novels
-                        else -> R.string.reader_mode_default_books
-                    },
-                ),
-            )
             Label(stringResource(R.string.reader_theme))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().selectableGroup()) {
                 for (theme in PageTheme.entries) ThemeChoice(theme, shown.theme == theme, systemDark, Modifier.weight(1f)) { edit(TextEdit.Theme(theme)) }
@@ -235,6 +253,8 @@ private val FONT_NAMES = mapOf(
     ReadingFont.PLEX to ("Plex" to "IBM Plex Serif"),
     ReadingFont.ATKINSON to ("Atkinson" to "Atkinson Hyperlegible"),
 )
+
+internal fun readingFontFullName(font: ReadingFont): String = FONT_NAMES.getValue(font).second
 
 private val FONT_FILES = mapOf(
     ReadingFont.LITERATA to "Literata.ttf",
