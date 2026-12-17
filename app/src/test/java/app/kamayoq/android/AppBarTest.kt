@@ -86,8 +86,8 @@ class AppBarTest {
     }
 
     private fun assertPillShowsFocusIndicator(dark: Boolean) {
-        lateinit var barBackground: Color
-        lateinit var selectedPill: Color
+        var barBackground = Color.Unspecified
+        var selectedPill = Color.Unspecified
 
         compose.setContent {
             CompositionLocalProvider(LocalInputModeManager provides keyboardInputMode) {
@@ -183,8 +183,8 @@ class AppBarTest {
     // across its whole column that stuck out past the bar's 24 dp rounded corner.
     @Test
     fun `dado a aba Ajustes selecionada e focada, então o realce não sai do arredondado da barra nem pinta a coluna fora da pílula`() {
-        lateinit var screenBackground: Color
-        lateinit var barBackground: Color
+        var screenBackground = Color.Unspecified
+        var barBackground = Color.Unspecified
 
         compose.setContent {
             CompositionLocalProvider(LocalInputModeManager provides keyboardInputMode) {
