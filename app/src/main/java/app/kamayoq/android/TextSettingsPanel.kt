@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -109,9 +110,15 @@ internal fun TextSettingsContent(
     var tab by rememberSaveable { mutableStateOf(0) }
     var notice by remember { mutableStateOf<Pair<TextRestore, TextSettings?>?>(null) }
     val shown = settings.shown(scope)
-    fun edit(change: TextEdit) {
-        notice = null
-        onSettings(settings.change(scope, change))
+    // Kept in updated states so controls that skip recomposition still apply edits to the latest
+    // settings instead of an older snapshot captured by a local function reference.
+    val currentSettings by rememberUpdatedState(settings)
+    val currentOnSettings by rememberUpdatedState(onSettings)
+    val onEdit: (TextEdit) -> Unit = remember {
+        { change ->
+            notice = null
+            currentOnSettings(currentSettings.change(scope, change))
+        }
     }
     val ownNames = settings.own?.properties?.map { propertyName(it) }?.joinToString(", ")
 
@@ -167,7 +174,7 @@ internal fun TextSettingsContent(
             Choice(tab == 1, stringResource(R.string.reader_tab_look), Modifier.weight(1f), role = Role.Tab) { tab = 1 }
         }
         if (tab == 0) {
-            TextTypographyControls(shown = shown, hyphenates = hyphenates, onEdit = ::edit)
+            TextTypographyControls(shown = shown, hyphenates = hyphenates, onEdit = onEdit)
         } else {
             Label(stringResource(R.string.reader_mode))
             Choices {
@@ -183,7 +190,7 @@ internal fun TextSettingsContent(
                     },
                 ),
             )
-            TextAppearanceControls(shown = shown, systemDark = systemDark, onEdit = ::edit)
+            TextAppearanceControls(shown = shown, systemDark = systemDark, onEdit = onEdit)
         }
     }
 }
@@ -421,7 +428,12 @@ private fun NumberRow(
             onValueChange = { onEdit(TextEdit.Number(number, number.min + Math.round((it - number.min) / number.step) * number.step)) },
             valueRange = number.min.toFloat()..number.max.toFloat(),
             steps = (number.max - number.min) / number.step - 1,
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { contentDescription = sliderDescription },
+            // Merging semantics before heightIn anchors the node's reported bounds to the 48 dp
+            // touch target instead of Slider's inner progressSemantics inside requiredSizeIn(44 dp).
+            modifier = Modifier
+                .weight(1f)
+                .semantics(mergeDescendants = true) { contentDescription = sliderDescription }
+                .heightIn(min = 48.dp),
         )
         IconButton(
             onClick = { onEdit(TextEdit.Step(number, up = true)) },

@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -91,11 +92,16 @@ internal fun ReadingSettingsScreen(
     val fonts = readingFonts()
     var restoredTextBefore by remember { mutableStateOf<TextLookChoices?>(null) }
     var showTextRestored by remember { mutableStateOf(false) }
-
-    fun editText(change: TextEdit) {
-        showTextRestored = false
-        restoredTextBefore = null
-        onTextLookChange(textSettings.change(TextScope.ALL_TEXT_WORKS, change).general)
+    // Kept in updated states so controls that skip recomposition still apply edits to the latest
+    // textLook instead of an older snapshot captured by a local function reference.
+    val currentTextSettings by rememberUpdatedState(textSettings)
+    val currentOnTextLookChange by rememberUpdatedState(onTextLookChange)
+    val editText: (TextEdit) -> Unit = remember {
+        { change ->
+            showTextRestored = false
+            restoredTextBefore = null
+            currentOnTextLookChange(currentTextSettings.change(TextScope.ALL_TEXT_WORKS, change).general)
+        }
     }
 
     Screen(title = stringResource(R.string.settings_reading), onBack = onBack) {
@@ -127,12 +133,12 @@ internal fun ReadingSettingsScreen(
                         shown = shownText,
                         hyphenates = true,
                         fonts = fonts,
-                        onEdit = ::editText,
+                        onEdit = editText,
                     )
                     TextAppearanceControls(
                         shown = shownText,
                         systemDark = systemDark,
-                        onEdit = ::editText,
+                        onEdit = editText,
                     )
                     val restoreTextDescription = stringResource(R.string.reader_restore_all_description)
                     TextButton(

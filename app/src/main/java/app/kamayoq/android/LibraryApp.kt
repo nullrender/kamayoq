@@ -732,9 +732,9 @@ fun LibraryApp(
         showReadingSettings -> {
             ReadingSettingsScreen(
                 textLook = generalTextLook,
-                onTextLookChange = ::saveGeneralTextLook,
+                onTextLookChange = { saveGeneralTextLook(it) },
                 imageMode = generalImageMode,
-                onImageModeChange = ::saveGeneralImageMode,
+                onImageModeChange = { saveGeneralImageMode(it) },
                 systemDark = isSystemInDarkTheme(),
                 onBack = { showReadingSettings = false },
             )
