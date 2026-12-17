@@ -577,4 +577,19 @@
     <string name="reader_note_general_only">Applies to every text work without settings of its own.</string>
     <string name="reader_restore_general_defaults">Restore general defaults</string>
     <string name="reader_restored_general_only">General defaults restored: font, text, theme and footer. Works with their own settings keep them.</string>
+    <!-- Conflict sheet (slice 8, step 3): neither side preselected, dates in local time, "device" throughout. -->
+    <string name="conflict_where_to_continue">Where to continue?</string>
+    <string name="conflict_side_here">On this device</string>
+    <string name="conflict_side_kavita">On Kavita</string>
+    <string name="conflict_device_this">This device</string>
+    <string name="conflict_device_other">Another device</string>
+    <string name="conflict_date_unknown">Date unavailable</string>
+    <string name="conflict_badge_recent">Most recent</string>
+    <string name="conflict_badge_ahead">Furthest ahead</string>
+    <string name="conflict_choose_position">Choose a position</string>
+    <string name="conflict_continue_here">Continue from here</string>
+    <string name="conflict_decide_later">Decide later</string>
+    <string name="conflict_chapter_position">%1$s · %2$s</string>
+    <string name="conflict_kept_here">Continuing from this device: %1$s.</string>
+    <string name="conflict_used_kavita">Continuing from Kavita: %1$s.</string>
 </resources>

@@ -498,4 +498,18 @@
     <string name="reader_note_general_only">Vale para todas as obras de texto sem ajustes próprios.</string>
     <string name="reader_restore_general_defaults">Restaurar os padrões gerais</string>
     <string name="reader_restored_general_only">Padrões gerais restaurados: letra, texto, tema e rodapé. Obras com ajustes próprios continuam com eles.</string>
+    <string name="conflict_where_to_continue">Onde continuar?</string>
+    <string name="conflict_side_here">Neste aparelho</string>
+    <string name="conflict_side_kavita">No Kavita</string>
+    <string name="conflict_device_this">Este aparelho</string>
+    <string name="conflict_device_other">Outro aparelho</string>
+    <string name="conflict_date_unknown">Data indisponível</string>
+    <string name="conflict_badge_recent">Mais recente</string>
+    <string name="conflict_badge_ahead">Mais adiantada</string>
+    <string name="conflict_choose_position">Escolha uma posição</string>
+    <string name="conflict_continue_here">Continuar daqui</string>
+    <string name="conflict_decide_later">Decidir depois</string>
+    <string name="conflict_chapter_position">%1$s · %2$s</string>
+    <string name="conflict_kept_here">Continuando deste aparelho: %1$s.</string>
+    <string name="conflict_used_kavita">Continuando do Kavita: %1$s.</string>
 </resources>

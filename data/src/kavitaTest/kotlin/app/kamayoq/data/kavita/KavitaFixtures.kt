@@ -33,7 +33,7 @@ fun main(args: Array<String>) {
     writeComic(File(mutable, "Mixed Work/Mixed Work Vol. 2 Ch. 001.cbz"), pages = 3)
     writeComic(File(mutable, "Mixed Work/Mixed Work Ch. 005.cbz"), pages = 3)
     writeComic(File(mutable, "Mixed Work/Mixed Work SP01.cbz"), pages = 3)
-    for (number in 1..14) writeChapter(mutable, "Synced Work", number, pages = 12)
+    for (number in 1..15) writeChapter(mutable, "Synced Work", number, pages = 12)
     for (number in 1..3) writeChapter(mutable, "Crossed Work", number, pages = 12)
     for (number in 1..3) writeChapter(mutable, "Moved Work", number, pages = 12)
     for (number in 1..2) writeChapter(mutable, "Interrupted Work", number, pages = 12)

@@ -34,6 +34,13 @@ object KavitaProgress {
     fun isRead(page: Int, pageCount: Int): Boolean = page >= pageCount
 
     /**
+     * Parses the UTC timestamp Kavita returns in `lastModifiedUtc`, which may omit the trailing
+     * `Z` and carry fractional seconds. Returns null when absent, invalid, or the server's zero
+     * date (year 1).
+     */
+    fun parseServerAt(raw: String?): Instant? = null
+
+    /**
      * Compares both sides with the last agreement; dates never enter (D2). With no agreement yet, the
      * start of the chapter stands for it: page 0 with no record is what Kavita answers (facts of 30/10).
      * A null [local] has nothing to say, so it never counts as a change here.

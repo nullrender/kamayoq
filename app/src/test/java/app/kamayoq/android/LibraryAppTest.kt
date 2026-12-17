@@ -11,6 +11,8 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
@@ -127,13 +129,17 @@ class LibraryAppTest {
     private fun top(text: String) = compose.onNodeWithText(text).fetchSemanticsNode().positionInRoot.y
 
     /** Taps a node, scrolling to it first when it sits in a scrolling screen, as a person would. */
-    private fun tap(text: String) {
-        val node = hasText(text)
-        if (compose.onAllNodes(node and hasAnyAncestor(hasScrollAction())).fetchSemanticsNodes().isNotEmpty()) {
-            compose.onNode(node).performScrollTo()
+    private fun tap(text: String) = tap(hasText(text))
+
+    private fun tap(matcher: SemanticsMatcher) {
+        if (compose.onAllNodes(matcher and hasAnyAncestor(hasScrollAction())).fetchSemanticsNodes().isNotEmpty()) {
+            compose.onNode(matcher).performScrollTo()
         }
-        compose.onNode(node).performClick()
+        compose.onNode(matcher).performClick()
     }
+
+    private fun conflictCard(sideRes: Int): SemanticsMatcher =
+        hasText(app.getString(sideRes), substring = true) and isSelectable()
 
     @Test
     fun `dado quadrinhos e livros na pasta, então cada obra aparece sob a seção do seu tipo e recolher Quadrinhos esconde só as obras dele`() {
@@ -473,7 +479,7 @@ class LibraryAppTest {
     }
 
     @Test
-    fun `dado leitura aqui num capítulo e no Kavita em outro, quando abro a Obra, então as duas opções aparecem sem Continuar`() {
+    fun `dado leitura aqui num capítulo e no Kavita em outro, quando abro a Obra, então Onde continuar substitui Continuar e confirmar na folha muda a retomada`() {
         val chapters = listOf(1, 2).map { ImportedChapter("9$it", "Cap. $it", UnitKind.CHAPTER, it.toDouble(), ChapterFormat.ARCHIVE, "3|100", 3, "Cap. $it.cbz", 7) }
         app.store.importKavita("server-1", listOf(ImportedWork("12", "Obra cruzada", WorkType.COMICS, null, 2, chapters)))
         val work = app.store.works().single { it.title == "Obra cruzada" }
@@ -487,16 +493,32 @@ class LibraryAppTest {
 
         compose.onNodeWithText("Obra cruzada").performClick()
 
-        waitFor(app.getString(R.string.conflict_title))
+        val whereToContinue = app.getString(R.string.conflict_where_to_continue)
+        waitFor(whereToContinue)
         compose.onNodeWithText(app.getString(R.string.continue_reading, "Cap. 1")).assertDoesNotExist()
-        compose.onNodeWithText(app.getString(R.string.conflict_here, "Cap. 1")).assertExists()
-        compose.onNodeWithText(app.getString(R.string.conflict_kavita, "Cap. 2")).performClick()
+        tap(whereToContinue)
+        waitFor(app.getString(R.string.conflict_title))
+
+        val herePlace = app.getString(R.string.conflict_chapter_position, "Cap. 1", app.getString(R.string.position_page, 2, 3))
+        val remotePlace = app.getString(R.string.conflict_chapter_position, "Cap. 2", app.getString(R.string.position_page, 3, 3))
+        compose.onNode(conflictCard(R.string.conflict_side_here))
+            .assertIsNotSelected()
+            .assert(hasText(herePlace, substring = true))
+        compose.onNode(conflictCard(R.string.conflict_side_kavita))
+            .assertIsNotSelected()
+            .assert(hasText(remotePlace, substring = true))
+        compose.onNodeWithText(app.getString(R.string.conflict_choose_position)).assertIsNotEnabled()
+
+        tap(conflictCard(R.string.conflict_side_kavita))
+        compose.onNodeWithText(app.getString(R.string.conflict_continue_here)).assertIsEnabled()
+        tap(app.getString(R.string.conflict_continue_here))
 
         compose.waitUntil(10_000) { app.store.resumeChapter(work.id)?.id == second.id }
+        waitFor(app.getString(R.string.continue_reading, "Cap. 2"))
     }
 
     @Test
-    fun `dado um conflito, quando toco no capítulo, então vejo as duas posições, o leitor espera e a escolha vale`() {
+    fun `dado um conflito, quando toco no capítulo, então a folha mostra as duas posições sem pré-seleção, o leitor espera e confirmar aplica a escolha`() {
         val secret = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
         val access = KavitaAccess(app, { _, _ -> KavitaConnection.Connected("0.9.1.4") }) { secret }
         val client = object : KavitaClient() {
@@ -520,7 +542,19 @@ class LibraryAppTest {
         waitFor("Cap. 1")
         compose.onNodeWithText("Cap. 1").performClick()
         waitFor(app.getString(R.string.conflict_title))
-        compose.onNodeWithText(app.getString(R.string.conflict_kavita, app.getString(R.string.position_page, 3, 3))).performClick()
+
+        compose.onNodeWithText(app.getString(R.string.reader_download_failed)).assertDoesNotExist()
+        compose.onNode(conflictCard(R.string.conflict_side_here))
+            .assertIsNotSelected()
+            .assert(hasText(app.getString(R.string.position_page, 2, 3), substring = true))
+        compose.onNode(conflictCard(R.string.conflict_side_kavita))
+            .assertIsNotSelected()
+            .assert(hasText(app.getString(R.string.position_page, 3, 3), substring = true))
+        compose.onNodeWithText(app.getString(R.string.conflict_choose_position)).assertIsNotEnabled()
+
+        tap(conflictCard(R.string.conflict_side_kavita))
+        compose.onNodeWithText(app.getString(R.string.conflict_continue_here)).assertIsEnabled()
+        tap(app.getString(R.string.conflict_continue_here))
 
         compose.waitUntil(10_000) { app.store.progress(stored.id).position?.strip()?.page == 2 }
         waitFor(app.getString(R.string.reader_download_failed))
@@ -528,7 +562,7 @@ class LibraryAppTest {
 
     // Milestone C2 of step 4: a book from Kavita asks before it opens, as a CBZ chapter does.
     @Test
-    fun `dado um conflito num livro do Kavita, quando toco nele, então vejo as seções e Usar o Kavita traz o lugar com o marcador`() {
+    fun `dado um conflito num livro do Kavita, quando toco nele, então a folha mostra as seções sem pré-seleção e confirmar o Kavita traz o lugar com o marcador`() {
         val secret = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
         val access = KavitaAccess(app, { _, _ -> KavitaConnection.Connected("0.9.1.4") }) { secret }
         val client = object : KavitaClient() {
@@ -553,8 +587,18 @@ class LibraryAppTest {
         waitFor("Vol. 1")
         compose.onNodeWithText("Vol. 1").performClick()
         waitFor(app.getString(R.string.conflict_title))
-        compose.onNodeWithText(app.getString(R.string.conflict_here, app.getString(R.string.position_section, 2, 3))).assertExists()
-        compose.onNodeWithText(app.getString(R.string.conflict_kavita, app.getString(R.string.position_section, 3, 3))).performClick()
+
+        compose.onNode(conflictCard(R.string.conflict_side_here))
+            .assertIsNotSelected()
+            .assert(hasText(app.getString(R.string.position_section, 2, 3), substring = true))
+        compose.onNode(conflictCard(R.string.conflict_side_kavita))
+            .assertIsNotSelected()
+            .assert(hasText(app.getString(R.string.position_section, 3, 3), substring = true))
+        compose.onNodeWithText(app.getString(R.string.conflict_choose_position)).assertIsNotEnabled()
+
+        tap(conflictCard(R.string.conflict_side_kavita))
+        compose.onNodeWithText(app.getString(R.string.conflict_continue_here)).assertIsEnabled()
+        tap(app.getString(R.string.conflict_continue_here))
 
         compose.waitUntil(10_000) { (app.store.progress(stored.id).position as? TextPosition)?.section == 2 }
         assertEquals("//body/p[4]", app.store.agreedMarker(stored.id))

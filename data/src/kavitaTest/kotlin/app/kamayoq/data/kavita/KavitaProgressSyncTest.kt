@@ -14,12 +14,16 @@ import app.kamayoq.data.StoredChapter
 import app.kamayoq.data.SyncItem
 import java.io.IOException
 import java.time.Instant
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.Properties
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
@@ -642,5 +646,33 @@ class KavitaProgressSyncTest {
         sync.all(address, key, KavitaImport(client, store).run(key))
 
         assertEquals(5, remotePage(chapter))
+    }
+
+    @Test
+    fun `dado progresso deste aparelho acordado com o Kavita, quando adoto o avanço do Kavita, então a posição guardada de lado leva a hora deste aparelho e a adotada leva o lastModifiedUtc do Kavita`() {
+        val chapter = chapter(15.0)
+        val localAt = Instant.parse("2026-10-10T12:00:00Z")
+        val syncAt = Instant.parse("2030-01-01T00:00:00Z")
+        val timedSync = KavitaProgressSync(client, store, now = { syncAt })
+        store.saveProgress(chapter.id, ChapterProgress(null, StripPosition(2, 12, localAt, "phone-a"), 0))
+        assertEquals(KavitaSyncOutcome.Settled, timedSync.chapter(address, key, item(chapter)))
+
+        KavitaServer.saveProgress(remoteWork, remote(chapter), page = 8)
+        val serverAtRaw = KavitaServer.progress(remote(chapter)).getValue("lastModifiedUtc").jsonPrimitive.content
+        val parsedServerAt = runCatching { OffsetDateTime.parse(serverAtRaw).toInstant() }
+            .getOrElse { LocalDateTime.parse(serverAtRaw).toInstant(ZoneOffset.UTC) }
+        val expectedServerAt = Instant.ofEpochMilli(parsedServerAt.toEpochMilli())
+
+        assertEquals(KavitaSyncOutcome.Adopted, timedSync.chapter(address, key, item(chapter)))
+
+        val work = store.works().single { it.title == "Synced Work" }
+        val keptAside = store.alternatives(work.id).single { it.reason == LibraryStore.PREVIOUS && it.chapterId == chapter.id }
+        assertEquals(2, keptAside.page)
+        assertEquals(localAt, keptAside.at)
+
+        val adopted = checkNotNull(store.progress(chapter.id).position?.strip())
+        assertEquals(8, adopted.page)
+        assertEquals(expectedServerAt, adopted.at)
+        assertNotEquals(syncAt, adopted.at)
     }
 }
