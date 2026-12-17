@@ -74,11 +74,16 @@ internal fun conflictPositionText(page: Int, total: Int, sections: Boolean = fal
     else -> stringResource(R.string.position_page, page + 1, total)
 }
 
-/** Choice made on a cross-chapter conflict sheet opened by tapping a chapter, carried into the reader for Undo. */
+/**
+ * Choice made on a cross-chapter conflict sheet carried into the reader for Undo.
+ * When [returnToChapterId] is set (conflict opened from inside the reader), Undo returns to that
+ * chapter instead of closing the reader.
+ */
 internal data class PendingConflictUndo(
     val chapterId: String,
     val message: String,
     val undo: ConflictChoiceUndo,
+    val returnToChapterId: String? = null,
 )
 
 /**

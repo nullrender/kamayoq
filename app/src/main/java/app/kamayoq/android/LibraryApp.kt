@@ -77,6 +77,7 @@ import app.kamayoq.core.reader.TextLookChoices
 import app.kamayoq.data.BackupExport
 import app.kamayoq.data.BackupRestore
 import app.kamayoq.data.BackupResult
+import app.kamayoq.data.ConflictChoiceUndo
 import app.kamayoq.data.HomeContent
 import app.kamayoq.data.home
 import app.kamayoq.data.LibraryStore
@@ -92,7 +93,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -102,6 +105,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.util.concurrent.atomic.AtomicReference
 
 private const val TAG = "Kamayoq"
 
@@ -124,6 +128,18 @@ private data class LoadedCrossChapterConflict(
     val remoteOrder: Int,
 )
 
+private sealed interface ReaderConfirmState {
+    data object Pending : ReaderConfirmState
+    class Written(val undo: ConflictChoiceUndo) : ReaderConfirmState
+    data object Applied : ReaderConfirmState
+    data object Cancelled : ReaderConfirmState
+}
+
+private class ReaderConflictConfirmation(
+    val job: Job,
+    val state: AtomicReference<ReaderConfirmState>,
+)
+
 private fun loadCrossChapterConflict(store: LibraryStore, workId: String): LoadedCrossChapterConflict? {
     val crossing = store.openConflicts()[workId] ?: return null
     val here = store.resumeChapter(workId)?.takeIf { it.present } ?: return null
@@ -138,22 +154,25 @@ private fun loadCrossChapterConflict(store: LibraryStore, workId: String): Loade
     )
 }
 
+private fun conflictUndoMessage(resources: Resources, side: ConflictSide, chosenPlace: String): String =
+    resources.getString(
+        if (side == ConflictSide.HERE) R.string.conflict_kept_here else R.string.conflict_used_kavita,
+        chosenPlace,
+    )
+
 private suspend fun resolveCrossChapterConflict(
     store: LibraryStore,
     resources: Resources,
     conflict: LoadedCrossChapterConflict,
     side: ConflictSide,
     chosenPlace: String,
+    returnToChapterId: String? = null,
 ): PendingConflictUndo {
     val undo = withContext(Dispatchers.IO) {
         store.resolveCrossChapterConflict(conflict.hereChapter.id, conflict.remote, side)
     }
     val chosenChapterId = if (side == ConflictSide.HERE) conflict.hereChapter.id else conflict.remote.chapterId
-    val message = resources.getString(
-        if (side == ConflictSide.HERE) R.string.conflict_kept_here else R.string.conflict_used_kavita,
-        chosenPlace,
-    )
-    return PendingConflictUndo(chosenChapterId, message, undo)
+    return PendingConflictUndo(chosenChapterId, conflictUndoMessage(resources, side, chosenPlace), undo, returnToChapterId)
 }
 
 /**
@@ -214,6 +233,8 @@ fun LibraryApp(
     var readerConflictOpen by rememberSaveable { mutableStateOf(false) }
     var readerConflict by remember { mutableStateOf<LoadedCrossChapterConflict?>(null) }
     var readerChapterCheck by remember { mutableStateOf<Job?>(null) }
+    // Kept separate from readerChapterCheck so a chapter tap waits for confirmation instead of cancelling it.
+    var readerConflictConfirm by remember { mutableStateOf<ReaderConflictConfirmation?>(null) }
     var pendingConflictUndo by remember { mutableStateOf<PendingConflictUndo?>(null) }
     var showIgnored by rememberSaveable { mutableStateOf(false) }
     var showKavita by rememberSaveable { mutableStateOf(false) }
@@ -760,6 +781,20 @@ fun LibraryApp(
             val close: () -> Unit = {
                 readerChapterCheck?.cancel()
                 readerChapterCheck = null
+                val confirm = readerConflictConfirm
+                readerConflictConfirm = null
+                confirm?.job?.cancel()
+                val undoToRevert = (confirm?.state?.getAndSet(ReaderConfirmState.Cancelled) as? ReaderConfirmState.Written)?.undo
+                    ?: pendingConflictUndo?.takeIf { it.returnToChapterId != null }?.undo
+                if (undoToRevert != null) {
+                    // Enqueue inside OpeningTurns ahead of finishReading() and waitForSaves() below so
+                    // closing never reads or syncs a choice whose Undo notice was never shown.
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        opening.turns.afterSaves(invalidateRounds = false) {
+                            store.undoConflictChoice(undoToRevert)
+                        }
+                    }
+                }
                 readerConflictOpen = false
                 readerConflict = null
                 pendingConflictUndo = null
@@ -781,8 +816,6 @@ fun LibraryApp(
                 readerConflict = null
             }
             BackHandler(onBack = close)
-            // Back closes the conflict sheet first, leaving the reader where it was.
-            BackHandler(enabled = activeReaderConflict != null, onBack = dismissReaderConflict)
             ReaderHost(
                 store = store,
                 opening = opening,
@@ -793,7 +826,12 @@ fun LibraryApp(
                 chapterId = chapterId,
                 onOpenChapter = { requested ->
                     readerChapterCheck?.cancel()
+                    val confirm = readerConflictConfirm
                     readerChapterCheck = scope.launch {
+                        if (confirm != null) {
+                            confirm.job.join()
+                            if (confirm.state.get() === ReaderConfirmState.Applied) return@launch
+                        }
                         opening.turns.waitForSaves()
                         val loaded = withContext(Dispatchers.IO) { loadCrossChapterConflict(store, workId) }
                         if (openWorkId != workId || readingChapterId != chapterId) return@launch
@@ -811,6 +849,14 @@ fun LibraryApp(
                 onBack = close,
                 initialConflictUndo = pendingConflictUndo,
                 onConsumeConflictUndo = { pendingConflictUndo = null },
+                onReturnToChapter = { target ->
+                    readerChapterCheck?.cancel()
+                    readerChapterCheck = null
+                    readerConflictOpen = false
+                    readerConflict = null
+                    pendingConflictUndo = null
+                    readingChapterId = target
+                },
             )
             if (activeReaderConflict != null) {
                 CrossChapterConflictSheet(
@@ -821,15 +867,57 @@ fun LibraryApp(
                     remoteOrder = activeReaderConflict.remoteOrder,
                     onConfirm = { side, chosenPlace ->
                         readerChapterCheck?.cancel()
-                        readerChapterCheck = null
                         dismissReaderConflict()
-                        scope.launch {
-                            opening.turns.waitForSaves()
-                            val pending = resolveCrossChapterConflict(store, homeResources, activeReaderConflict, side, chosenPlace)
-                            if (openWorkId != workId || readingChapterId != chapterId) return@launch
-                            pendingConflictUndo = pending
-                            readingChapterId = pending.chapterId
+                        val chosenChapterId =
+                            if (side == ConflictSide.HERE) activeReaderConflict.hereChapter.id else activeReaderConflict.remote.chapterId
+                        val message = conflictUndoMessage(homeResources, side, chosenPlace)
+                        val state = AtomicReference<ReaderConfirmState>(ReaderConfirmState.Pending)
+                        // Write and mid-write revert share the OpeningTurns mutex so close() and
+                        // KavitaSync.finishReading() never observe an intermediate chosen state. The
+                        // write keeps the open chapter's round: pages read while it waits are real
+                        // reading and must land, even when the choice is cancelled or undone.
+                        val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                            val confirmJob = coroutineContext.job
+                            try {
+                                withContext(NonCancellable) {
+                                    val written = opening.turns.afterSaves(invalidateRounds = false) {
+                                        if (!confirmJob.isActive || state.get() === ReaderConfirmState.Cancelled) {
+                                            return@afterSaves null
+                                        }
+                                        val undo = store.resolveCrossChapterConflict(
+                                            activeReaderConflict.hereChapter.id,
+                                            activeReaderConflict.remote,
+                                            side,
+                                        )
+                                        val record = ReaderConfirmState.Written(undo)
+                                        if (!confirmJob.isActive || !state.compareAndSet(ReaderConfirmState.Pending, record)) {
+                                            store.undoConflictChoice(undo)
+                                            return@afterSaves null
+                                        }
+                                        record
+                                    } ?: return@withContext
+                                    if (confirmJob.isActive && openWorkId == workId && readingChapterId == chapterId &&
+                                        state.compareAndSet(written, ReaderConfirmState.Applied)
+                                    ) {
+                                        pendingConflictUndo = PendingConflictUndo(
+                                            chosenChapterId,
+                                            message,
+                                            written.undo,
+                                            returnToChapterId = chapterId,
+                                        )
+                                        readingChapterId = chosenChapterId
+                                    } else if (state.getAndSet(ReaderConfirmState.Cancelled) === written) {
+                                        opening.turns.afterSaves(invalidateRounds = false) {
+                                            store.undoConflictChoice(written.undo)
+                                        }
+                                        progressVersion++
+                                    }
+                                }
+                            } finally {
+                                if (readerConflictConfirm?.job === confirmJob) readerConflictConfirm = null
+                            }
                         }
+                        if (job.isActive) readerConflictConfirm = ReaderConflictConfirmation(job, state)
                     },
                     onDecideLater = dismissReaderConflict,
                 )

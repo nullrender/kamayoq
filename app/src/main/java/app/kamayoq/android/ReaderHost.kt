@@ -262,17 +262,18 @@ class OpeningTurns {
     suspend fun waitForSaves() = mutex.withLock {}
 
     /**
-     * Runs [block] after any opening or save already in line and invalidates earlier rounds,
-     * surviving caller cancellation so an Undo revert finishes before any close sync reads the store.
+     * Runs [block] after any opening or save already in line, surviving caller cancellation so a
+     * conflict write or Undo revert finishes before any close sync reads the store. Invalidates
+     * earlier rounds by default; pass [invalidateRounds] = false when the open chapter stays
+     * mounted and keeps saving.
      */
-    internal suspend fun afterSaves(block: () -> Unit) {
+    internal suspend fun <T> afterSaves(invalidateRounds: Boolean = true, block: () -> T): T =
         saves.async(start = CoroutineStart.UNDISPATCHED) {
             mutex.withLock {
-                ++latest
+                if (invalidateRounds) ++latest
                 withContext(Dispatchers.IO) { block() }
             }
         }.await()
-    }
 }
 
 /** Opens a chapter of a work for the Strip, and the next one from its end-of-chapter block. */
@@ -289,6 +290,7 @@ internal fun ReaderHost(
     onBack: () -> Unit,
     initialConflictUndo: PendingConflictUndo? = null,
     onConsumeConflictUndo: () -> Unit = {},
+    onReturnToChapter: (String) -> Unit = onOpenChapter,
 ) {
     var state by remember(chapterId) { mutableStateOf<Opening>(Opening.Loading) }
     // Raised to open the chapter again after a choice that changes where it opens.
@@ -358,6 +360,7 @@ internal fun ReaderHost(
     var openingJob by remember(chapterId) { mutableStateOf<Job?>(null) }
     var undoingConflict by remember(chapterId) { mutableStateOf(false) }
     val currentOnBack by rememberUpdatedState(onBack)
+    val currentOnReturnToChapter by rememberUpdatedState(onReturnToChapter)
     val currentOnConsumeConflictUndo by rememberUpdatedState(onConsumeConflictUndo)
     LaunchedEffect(chapterId, initialConflictUndo) {
         val pending = initialConflictUndo?.takeIf { it.chapterId == chapterId } ?: return@LaunchedEffect
@@ -373,18 +376,30 @@ internal fun ReaderHost(
             when (answer) {
                 SnackbarResult.ActionPerformed -> {
                     conflictNoticeOutcome = ConflictNoticeOutcome.UNDONE
-                    undoingConflict = true
-                    openingJob?.cancel()
-                    state = Opening.Loading
-                    readingState = null
+                    val returnTo = pending.returnToChapterId
+                    // When the choice kept the chapter already open, Undo only restores the
+                    // conflict without reloading the reader or invalidating its save round.
+                    val stayInChapter = returnTo == chapterId
+                    if (!stayInChapter) {
+                        undoingConflict = true
+                        openingJob?.cancel()
+                        state = Opening.Loading
+                        readingState = null
+                    }
                     scope.launch(start = CoroutineStart.UNDISPATCHED) {
                         try {
-                            opening.turns.afterSaves { store.undoConflictChoice(pending.undo) }
-                            currentOnBack()
+                            opening.turns.afterSaves(invalidateRounds = !stayInChapter) {
+                                store.undoConflictChoice(pending.undo)
+                            }
+                            when {
+                                stayInChapter -> Unit
+                                returnTo == null -> currentOnBack()
+                                else -> currentOnReturnToChapter(returnTo)
+                            }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
-                            undoingConflict = false
+                            if (!stayInChapter) undoingConflict = false
                             throw e
                         }
                     }
