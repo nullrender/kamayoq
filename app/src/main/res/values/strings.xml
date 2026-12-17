@@ -572,6 +572,14 @@
     <string name="settings_text_reader_summary">%1$s · %2$d · %3$s theme</string>
     <!-- %1$s is the general image reading mode (Automatic, Strip, Pages → or Pages ←). -->
     <string name="settings_image_reader_summary">Mode: %1$s</string>
+    <!-- %1$s is the font name, %2$d the text size, %3$s the page theme name, %4$s the image reading mode. -->
+    <string name="settings_reading_summary">%1$s · %2$d · %3$s theme · Image mode: %4$s</string>
+    <!-- Public-domain passage (Dom Casmurro) for the live text preview on the Reading settings page. -->
+    <string name="settings_reading_preview_sample">One night, coming from the city to Engenho Novo, I met on the Central train a young man from my neighborhood whom I know by sight and by his hat.</string>
+    <string name="settings_reading_preview_sample_second">He greeted me, sat down beside me, talked of the moon and the ministers, and ended by reciting verses to me.</string>
+    <!-- Accessible description of the live text preview: %1$s font, %2$d size, %3$s page theme. -->
+    <string name="settings_reading_preview_label">Text preview: %1$s, size %2$d, %3$s theme</string>
+    <string name="reader_image_restore_all_description">Restore the general reading mode default for every image work</string>
     <string name="reader_note_general_only">Applies to every text work without settings of its own.</string>
     <string name="reader_restore_general_defaults">Restore general defaults</string>
     <string name="reader_restored_general_only">General defaults restored: font, text, theme and footer. Works with their own settings keep them.</string>

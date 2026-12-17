@@ -493,6 +493,11 @@
     <string name="reader_theme_automatic">Automático</string>
     <string name="settings_text_reader_summary">%1$s · %2$d · tema %3$s</string>
     <string name="settings_image_reader_summary">Modo: %1$s</string>
+    <string name="settings_reading_summary">%1$s · %2$d · tema %3$s · Modo de imagem: %4$s</string>
+    <string name="settings_reading_preview_sample">Uma noite destas, vindo da cidade para o Engenho Novo, encontrei no trem da Central um rapaz aqui do bairro, que eu conheço de vista e de chapéu.</string>
+    <string name="settings_reading_preview_sample_second">Cumprimentou-me, sentou-se ao pé de mim, falou da lua e dos ministros, e acabou recitando-me versos.</string>
+    <string name="settings_reading_preview_label">Prévia do texto: %1$s, tamanho %2$d, tema %3$s</string>
+    <string name="reader_image_restore_all_description">Restaurar o padrão geral de modo de leitura para todas as obras de imagem</string>
     <string name="reader_note_general_only">Vale para todas as obras de texto sem ajustes próprios.</string>
     <string name="reader_restore_general_defaults">Restaurar os padrões gerais</string>
     <string name="reader_restored_general_only">Padrões gerais restaurados: letra, texto, tema e rodapé. Obras com ajustes próprios continuam com eles.</string>

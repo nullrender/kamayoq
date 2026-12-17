@@ -114,6 +114,7 @@ internal fun SettingsScreen(
     onDismissStopWatchingFolder: () -> Unit = {},
     textLook: TextLookChoices = TextLookChoices.NONE,
     imageMode: ImageModeChoice = ImageModeChoice.AUTOMATIC,
+    onOpenReadingSettings: () -> Unit = {},
     onOpenTextSettings: () -> Unit = {},
     onOpenImageSettings: () -> Unit = {},
 ) {
