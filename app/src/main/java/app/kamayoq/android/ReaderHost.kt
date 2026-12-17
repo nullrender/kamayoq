@@ -277,7 +277,7 @@ class OpeningTurns {
 
 /** Opens a chapter of a work for the Strip, and the next one from its end-of-chapter block. */
 @Composable
-fun ReaderHost(
+internal fun ReaderHost(
     store: LibraryStore,
     opening: ChapterOpening,
     kavita: KavitaSync,
