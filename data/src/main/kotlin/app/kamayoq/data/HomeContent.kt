@@ -31,8 +31,17 @@ data class ContinueItem(
 /** A chapter of Arrived and when it arrived. */
 data class ArrivedRow(val chapter: StoredChapter, val arrivedAt: Instant)
 
-/** A work of Arrived: how many new chapters, the ones shown newest first, and when the newest came. */
-data class ArrivedItem(val work: StoredWork, val count: Int, val chapters: List<ArrivedRow>, val latest: Instant)
+/**
+ * A work of Arrived: how many new chapters, the ones shown newest first, when the newest came,
+ * and the two chapters disputed in an open cross-chapter conflict (empty when there is none).
+ */
+data class ArrivedItem(
+    val work: StoredWork,
+    val count: Int,
+    val chapters: List<ArrivedRow>,
+    val latest: Instant,
+    val disputedChapters: Set<String> = emptySet(),
+)
 
 /** A work of Added, with its chapters counted and when it came in. */
 data class AddedItem(val work: StoredWork, val chapterCount: Int, val addedAt: Instant)
@@ -59,6 +68,14 @@ fun LibraryStore.home(): HomeContent = atOneMoment {
     val lastMarked = works.associate { work -> work.id to chapters.getValue(work.id).mapNotNull { progress.getValue(it.id).readMark?.at }.maxOrNull() }
     val readings = works.associate { work -> work.id to chapters.getValue(work.id).map { ChapterReading(it.id, progress.getValue(it.id)) } }
     val resumes = works.associate { it.id to resumeChapter(it.id)?.takeIf { chapter -> chapter.present } }
+    val conflicts = conflictChapters()
+    val disputed = buildMap {
+        for (work in works) {
+            val resume = resumes[work.id] ?: continue
+            val remote = conflicts[work.id]?.firstOrNull { it != resume.id } ?: continue
+            put(work.id, setOf(resume.id, remote))
+        }
+    }
     val continueReading = Home.continueReading(
         works.map { ReadingWork(it.id, states[it.id], lastRead[it.id], lastMarked[it.id], readings.getValue(it.id), resumes[it.id]?.id) },
     ).mapNotNull { id ->
@@ -73,7 +90,7 @@ fun LibraryStore.home(): HomeContent = atOneMoment {
             position = progress.getValue(target.chapterId).position,
             lastReadAt = checkNotNull(lastRead[id] ?: lastMarked[id]),
             byMarks = lastRead[id] == null,
-            crossing = resume != null && alternatives(id).any { it.reason == LibraryStore.CONFLICT && it.chapterId != resume.id },
+            crossing = id in disputed,
         )
     }
     val arrivalWorks = works.map { work ->
@@ -90,6 +107,7 @@ fun LibraryStore.home(): HomeContent = atOneMoment {
         ArrivedItem(
             byId.getValue(group.workId), group.count,
             group.shown.map { shown -> ArrivedRow(list.first { it.id == shown.id }, shown.arrivedAt) }, group.latest,
+            disputedChapters = disputed[group.workId].orEmpty(),
         )
     }
     val addedAt = works.associate { it.id to addedAt(it.id) }

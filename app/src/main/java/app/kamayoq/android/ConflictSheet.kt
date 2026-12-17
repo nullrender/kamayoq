@@ -38,7 +38,15 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import app.kamayoq.core.progress.ConflictComparison
+import app.kamayoq.core.progress.ConflictPoint
 import app.kamayoq.core.progress.ConflictSide
+import app.kamayoq.core.progress.ReadingPosition
+import app.kamayoq.core.progress.StripPosition
+import app.kamayoq.core.progress.TextPosition
+import app.kamayoq.data.ConflictChoiceUndo
+import app.kamayoq.data.StoredAlternative
+import app.kamayoq.data.StoredChapter
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -64,6 +72,80 @@ internal fun conflictPositionText(page: Int, total: Int, sections: Boolean = fal
     sections -> stringResource(R.string.position_section, page + 1, total)
     page >= total -> stringResource(R.string.position_end)
     else -> stringResource(R.string.position_page, page + 1, total)
+}
+
+/** Choice made on a cross-chapter conflict sheet opened by tapping a chapter, carried into the reader for Undo. */
+internal data class PendingConflictUndo(
+    val chapterId: String,
+    val message: String,
+    val undo: ConflictChoiceUndo,
+)
+
+/**
+ * Builds and displays the conflict sheet for a cross-chapter conflict (contract, case 5).
+ * Calls [onConfirm] with the chosen side and the formatted place text for its Undo notice.
+ */
+@Composable
+internal fun CrossChapterConflictSheet(
+    hereChapter: StoredChapter,
+    herePosition: ReadingPosition?,
+    hereOrder: Int,
+    remote: StoredAlternative,
+    remoteOrder: Int,
+    onConfirm: (ConflictSide, String) -> Unit,
+    onDecideLater: () -> Unit,
+) {
+    val herePlaceText = when (herePosition) {
+        is StripPosition -> stringResource(
+            R.string.conflict_chapter_position,
+            hereChapter.name,
+            conflictPositionText(herePosition.page, herePosition.totalPages, sections = false),
+        )
+        is TextPosition -> stringResource(
+            R.string.conflict_chapter_position,
+            hereChapter.name,
+            conflictPositionText(herePosition.section, herePosition.sections, sections = true),
+        )
+        null -> hereChapter.name
+    }
+    val remotePlaceText = stringResource(
+        R.string.conflict_chapter_position,
+        remote.chapterName,
+        conflictPositionText(remote.page, remote.total, sections = false),
+    )
+    val herePointPlace = when (herePosition) {
+        is StripPosition -> herePosition.page
+        is TextPosition -> herePosition.section
+        null -> null
+    }
+    val badges = ConflictComparison.compare(
+        here = ConflictPoint(at = herePosition?.at, chapterOrder = hereOrder, place = herePointPlace),
+        remote = ConflictPoint(at = remote.at, chapterOrder = remoteOrder, place = remote.page),
+    )
+    val unknownDate = stringResource(R.string.conflict_date_unknown)
+    ConflictSheet(
+        here = ConflictOption(
+            side = ConflictSide.HERE,
+            position = herePlaceText,
+            date = herePosition?.at?.let { conflictDateText(it) } ?: unknownDate,
+            device = stringResource(R.string.conflict_device_this),
+            moreRecent = badges.moreRecent == ConflictSide.HERE,
+            furtherAhead = badges.furtherAhead == ConflictSide.HERE,
+        ),
+        remote = ConflictOption(
+            side = ConflictSide.REMOTE,
+            position = remotePlaceText,
+            date = conflictDateText(remote.at),
+            device = stringResource(R.string.conflict_device_other),
+            moreRecent = badges.moreRecent == ConflictSide.REMOTE,
+            furtherAhead = badges.furtherAhead == ConflictSide.REMOTE,
+        ),
+        book = false,
+        onConfirm = { side ->
+            onConfirm(side, if (side == ConflictSide.HERE) herePlaceText else remotePlaceText)
+        },
+        onDecideLater = onDecideLater,
+    )
 }
 
 /** One of the two positions presented in the conflict sheet. */

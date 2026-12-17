@@ -207,6 +207,7 @@ internal fun ArrivedGroup(
     onRead: (String, String) -> Unit,
     onMarkRead: (String, String) -> Unit,
     onDownload: (String, StoredChapter) -> Unit,
+    onOpenConflict: (String) -> Unit = onOpenWork,
 ) {
     val colors = MaterialTheme.colorScheme
     val palette = LocalPalette.current
@@ -270,7 +271,13 @@ internal fun ArrivedGroup(
                 ) {
                     Column(
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                            .clickable(role = Role.Button) { onRead(item.work.id, chapter.id) }
+                            .clickable(role = Role.Button) {
+                                if (chapter.id in item.disputedChapters) {
+                                    onOpenConflict(item.work.id)
+                                } else {
+                                    onRead(item.work.id, chapter.id)
+                                }
+                            }
                             .padding(vertical = 4.dp),
                         verticalArrangement = Arrangement.Center,
                     ) {

@@ -563,6 +563,7 @@ internal fun HomeScreen(
     onOpenedChange: (List<String>) -> Unit,
     listState: LazyListState,
     onOpenConflict: (String) -> Unit = onOpenWork,
+    onOpenArrivedConflict: (String) -> Unit = onOpenConflict,
 ) {
     // With no work at all, Home shows the ways in, as the first opening does: a folder chosen may be empty.
     if (firstOpening || (content != null && content.isEmpty && hasWorks == false)) {
@@ -598,6 +599,7 @@ internal fun HomeScreen(
                     onRead = onRead,
                     onMarkRead = onMarkRead,
                     onDownload = onDownload,
+                    onOpenConflict = onOpenArrivedConflict,
                 )
             }
         }

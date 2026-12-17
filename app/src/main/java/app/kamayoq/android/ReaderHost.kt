@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -286,6 +287,8 @@ fun ReaderHost(
     chapterId: String,
     onOpenChapter: (String) -> Unit,
     onBack: () -> Unit,
+    initialConflictUndo: PendingConflictUndo? = null,
+    onConsumeConflictUndo: () -> Unit = {},
 ) {
     var state by remember(chapterId) { mutableStateOf<Opening>(Opening.Loading) }
     // Raised to open the chapter again after a choice that changes where it opens.
@@ -354,6 +357,45 @@ fun ReaderHost(
     var conflictNoticeOutcome by remember(chapterId) { mutableStateOf<ConflictNoticeOutcome?>(null) }
     var openingJob by remember(chapterId) { mutableStateOf<Job?>(null) }
     var undoingConflict by remember(chapterId) { mutableStateOf(false) }
+    val currentOnBack by rememberUpdatedState(onBack)
+    val currentOnConsumeConflictUndo by rememberUpdatedState(onConsumeConflictUndo)
+    LaunchedEffect(chapterId, initialConflictUndo) {
+        val pending = initialConflictUndo?.takeIf { it.chapterId == chapterId } ?: return@LaunchedEffect
+        currentOnConsumeConflictUndo()
+        conflictNoticeJob?.cancel()
+        conflictNoticeOutcome = ConflictNoticeOutcome.OPEN
+        val noticeJob = scope.launch {
+            val answer = try {
+                notices.showUndoNotice(pending.message, resources.getString(R.string.undo))
+            } finally {
+                if (conflictNoticeJob === coroutineContext.job) conflictNoticeJob = null
+            }
+            when (answer) {
+                SnackbarResult.ActionPerformed -> {
+                    conflictNoticeOutcome = ConflictNoticeOutcome.UNDONE
+                    undoingConflict = true
+                    openingJob?.cancel()
+                    state = Opening.Loading
+                    readingState = null
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        try {
+                            opening.turns.afterSaves { store.undoConflictChoice(pending.undo) }
+                            currentOnBack()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            undoingConflict = false
+                            throw e
+                        }
+                    }
+                }
+                SnackbarResult.Dismissed -> {
+                    conflictNoticeOutcome = ConflictNoticeOutcome.DISMISSED
+                }
+            }
+        }
+        conflictNoticeJob = noticeJob
+    }
     fun dismissConflictUndo() {
         scope.launch {
             if (conflictNoticeOutcome == ConflictNoticeOutcome.OPEN) {

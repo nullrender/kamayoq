@@ -68,6 +68,8 @@ import app.kamayoq.core.library.IgnoreReason
 import app.kamayoq.core.library.IgnoredFile
 import app.kamayoq.core.library.StateFilter
 import app.kamayoq.core.library.WorkType
+import app.kamayoq.core.progress.ConflictSide
+import app.kamayoq.core.progress.ReadingPosition
 import app.kamayoq.core.progress.ReadingState
 import app.kamayoq.core.reader.ImageModeChoice
 import app.kamayoq.core.reader.TextLookChoices
@@ -79,6 +81,7 @@ import app.kamayoq.data.home
 import app.kamayoq.data.LibraryStore
 import app.kamayoq.data.LocalFolderSummary
 import app.kamayoq.data.RestoreResult
+import app.kamayoq.data.StoredAlternative
 import app.kamayoq.data.StoredChapter
 import app.kamayoq.data.StoredWork
 import app.kamayoq.data.WorkCovers
@@ -109,6 +112,15 @@ private data class StoreStatus(
     val kavitaAddress: String?,
     val kavitaLastSyncAt: Instant?,
     val keptWorks: Int,
+)
+
+private data class LoadedCrossChapterConflict(
+    val workId: String,
+    val hereChapter: StoredChapter,
+    val herePosition: ReadingPosition?,
+    val hereOrder: Int,
+    val remote: StoredAlternative,
+    val remoteOrder: Int,
 )
 
 /**
@@ -162,6 +174,10 @@ fun LibraryApp(
     var openWorkId by rememberSaveable { mutableStateOf<String?>(null) }
     // One-shot request from Home's Continue card or strip to open the Work screen with the conflict sheet up.
     var openConflictSheet by rememberSaveable { mutableStateOf(false) }
+    // Work whose cross-chapter conflict sheet was opened by tapping a disputed chapter in Home's Arrived.
+    var homeConflictWorkId by rememberSaveable { mutableStateOf<String?>(null) }
+    var homeConflict by remember { mutableStateOf<LoadedCrossChapterConflict?>(null) }
+    var pendingConflictUndo by remember { mutableStateOf<PendingConflictUndo?>(null) }
     var showIgnored by rememberSaveable { mutableStateOf(false) }
     var showKavita by rememberSaveable { mutableStateOf(false) }
     var showAbout by rememberSaveable { mutableStateOf(false) }
@@ -614,6 +630,35 @@ fun LibraryApp(
         homeConnectedWorks = connected
     }
     val homeResources = LocalResources.current
+    LaunchedEffect(homeConflictWorkId, progressVersion, tab, openWorkId) {
+        val id = homeConflictWorkId
+        if (id == null || tab != AppTab.HOME || openWorkId != null) {
+            homeConflictWorkId = null
+            homeConflict = null
+            return@LaunchedEffect
+        }
+        val loaded = withContext(Dispatchers.IO) {
+            val here = store.resumeChapter(id)?.takeIf { it.present } ?: return@withContext null
+            val crossing = store.alternatives(id)
+                .firstOrNull { it.reason == LibraryStore.CONFLICT && it.chapterId != here.id }
+                ?: return@withContext null
+            val chapters = store.chapters(id)
+            LoadedCrossChapterConflict(
+                workId = id,
+                hereChapter = here,
+                herePosition = store.progress(here.id).position,
+                hereOrder = chapters.indexOfFirst { it.id == here.id }.coerceAtLeast(0),
+                remote = crossing,
+                remoteOrder = chapters.indexOfFirst { it.id == crossing.chapterId }.coerceAtLeast(0),
+            )
+        }
+        if (loaded == null) {
+            homeConflictWorkId = null
+            homeConflict = null
+        } else {
+            homeConflict = loaded
+        }
+    }
     LaunchedEffect(tab, openWorkId, readingChapterId) {
         if (tab != AppTab.HOME || openWorkId != null || readingChapterId != null) return@LaunchedEffect
         val work = homeReadingWork ?: return@LaunchedEffect
@@ -674,6 +719,7 @@ fun LibraryApp(
     when {
         workId != null && chapterId != null -> {
             val close: () -> Unit = {
+                pendingConflictUndo = null
                 readingChapterId = null
                 // The reader opened from Home goes back to Home, not to the Work screen (FEATURES, part 1).
                 if (readerFromHome) {
@@ -695,8 +741,13 @@ fun LibraryApp(
                 deviceId = deviceId,
                 workId = workId,
                 chapterId = chapterId,
-                onOpenChapter = { readingChapterId = it },
+                onOpenChapter = {
+                    pendingConflictUndo = null
+                    readingChapterId = it
+                },
                 onBack = close,
+                initialConflictUndo = pendingConflictUndo,
+                onConsumeConflictUndo = { pendingConflictUndo = null },
             )
         }
         workId != null -> {
@@ -715,6 +766,7 @@ fun LibraryApp(
                 readingSince = readingSince,
                 onNoticed = { readingSince = null },
                 onOpenChapter = {
+                    pendingConflictUndo = null
                     readingSince = System.currentTimeMillis()
                     readingChapterId = it
                 },
@@ -726,6 +778,11 @@ fun LibraryApp(
                 downloadWifiOnly = downloadWifiOnly,
                 openConflict = openConflictSheet,
                 onConflictOpened = { openConflictSheet = false },
+                onOpenChapterAfterConflict = { chapter, undo ->
+                    pendingConflictUndo = undo
+                    readingSince = System.currentTimeMillis()
+                    readingChapterId = chapter
+                },
             )
         }
         showIgnored -> {
@@ -856,7 +913,9 @@ fun LibraryApp(
                                 openConflictSheet = true
                                 openWorkId = it
                             },
+                            onOpenArrivedConflict = { homeConflictWorkId = it },
                             onRead = { work, chapter ->
+                                pendingConflictUndo = null
                                 openConflictSheet = false
                                 readerFromHome = true
                                 homeReadingWork = work
@@ -973,6 +1032,49 @@ fun LibraryApp(
                     }
                 }
                 AppBar(current = tab, onSelect = { tab = it })
+            }
+            val activeHomeConflict = homeConflict?.takeIf { it.workId == homeConflictWorkId && tab == AppTab.HOME }
+            if (activeHomeConflict != null) {
+                CrossChapterConflictSheet(
+                    hereChapter = activeHomeConflict.hereChapter,
+                    herePosition = activeHomeConflict.herePosition,
+                    hereOrder = activeHomeConflict.hereOrder,
+                    remote = activeHomeConflict.remote,
+                    remoteOrder = activeHomeConflict.remoteOrder,
+                    onConfirm = { side, chosenPlace ->
+                        homeConflictWorkId = null
+                        homeConflict = null
+                        scope.launch {
+                            val undo = withContext(Dispatchers.IO) {
+                                store.resolveCrossChapterConflict(
+                                    activeHomeConflict.hereChapter.id,
+                                    activeHomeConflict.remote,
+                                    side,
+                                )
+                            }
+                            val chosenChapterId = if (side == ConflictSide.HERE) {
+                                activeHomeConflict.hereChapter.id
+                            } else {
+                                activeHomeConflict.remote.chapterId
+                            }
+                            val message = homeResources.getString(
+                                if (side == ConflictSide.HERE) R.string.conflict_kept_here else R.string.conflict_used_kavita,
+                                chosenPlace,
+                            )
+                            pendingConflictUndo = PendingConflictUndo(chosenChapterId, message, undo)
+                            openConflictSheet = false
+                            readerFromHome = true
+                            homeReadingWork = activeHomeConflict.workId
+                            homeReadingSince = System.currentTimeMillis()
+                            openWorkId = activeHomeConflict.workId
+                            readingChapterId = chosenChapterId
+                        }
+                    },
+                    onDecideLater = {
+                        homeConflictWorkId = null
+                        homeConflict = null
+                    },
+                )
             }
         }
     }

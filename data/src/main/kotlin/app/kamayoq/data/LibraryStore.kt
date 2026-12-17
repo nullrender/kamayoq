@@ -416,6 +416,11 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
             StoredAlternative(it.reason, it.chapter_id, it.name, it.page.toInt(), it.total.toInt(), Instant.ofEpochMilli(it.at), it.device)
         }
 
+    /** Present chapters held aside as open conflicts, grouped by work, so Home reads them in one query. */
+    internal fun conflictChapters(): Map<String, List<String>> =
+        database.alternativePositionQueries.conflicts().executeAsList()
+            .groupBy({ it.work_id }, { it.chapter_id })
+
     /**
      * The position kept aside becomes the chapter's again, and the work reopens there; sending it
      * follows the usual way. Leaves the reading state untouched, as [adoptRemote] does: setting

@@ -78,8 +78,6 @@ import app.kamayoq.core.library.PublicationStatus
 import app.kamayoq.core.library.WorkDetails
 import app.kamayoq.core.progress.BasisPoints
 import app.kamayoq.core.progress.ChapterProgress
-import app.kamayoq.core.progress.ConflictComparison
-import app.kamayoq.core.progress.ConflictPoint
 import app.kamayoq.core.progress.ConflictSide
 import app.kamayoq.core.progress.ReadingPosition
 import app.kamayoq.core.progress.ReadingState
@@ -132,6 +130,7 @@ internal fun WorkScreen(
     downloadWifiOnly: Boolean = DownloadPolicy.DEFAULT_WIFI_ONLY,
     openConflict: Boolean = false,
     onConflictOpened: () -> Unit = {},
+    onOpenChapterAfterConflict: (String, PendingConflictUndo) -> Unit = { id, _ -> onOpenChapter(id) },
 ) {
     var work by remember(workId) { mutableStateOf<StoredWork?>(null) }
     var workConnected by remember(workId) { mutableStateOf(false) }
@@ -151,8 +150,11 @@ internal fun WorkScreen(
     var stateVersion by remember(workId) { mutableStateOf(0) }
     var choosingState by rememberSaveable(workId) { mutableStateOf(false) }
     var choosingConflict by rememberSaveable(workId) { mutableStateOf(false) }
+    // True when the sheet was opened by tapping a disputed chapter rather than "Where to continue?".
+    var openReaderAfterConflict by rememberSaveable(workId) { mutableStateOf(false) }
     LaunchedEffect(workId, openConflict) {
         if (openConflict) {
+            openReaderAfterConflict = false
             choosingConflict = true
             onConflictOpened()
         }
@@ -363,79 +365,50 @@ internal fun WorkScreen(
         val here = resume
         LaunchedEffect(othersLoaded, crossing, choosingConflict) {
             // Only clear after alternatives are loaded so screen rotation keeps an open sheet.
-            if (othersLoaded && crossing == null) choosingConflict = false
+            if (othersLoaded && crossing == null) {
+                choosingConflict = false
+                openReaderAfterConflict = false
+            }
         }
         if (choosingConflict && crossing != null && here != null) {
             val hereRow = chapters.firstOrNull { it.chapter.id == here.id }
-            val herePos = hereRow?.progress?.position
-            val herePlaceText = when (herePos) {
-                is StripPosition -> stringResource(
-                    R.string.conflict_chapter_position,
-                    here.name,
-                    conflictPositionText(herePos.page, herePos.totalPages, sections = false),
-                )
-                is TextPosition -> stringResource(
-                    R.string.conflict_chapter_position,
-                    here.name,
-                    conflictPositionText(herePos.section, herePos.sections, sections = true),
-                )
-                null -> here.name
-            }
-            val remotePlaceText = stringResource(
-                R.string.conflict_chapter_position,
-                crossing.chapterName,
-                conflictPositionText(crossing.page, crossing.total, sections = false),
-            )
             val hereOrder = chapters.indexOfFirst { it.chapter.id == here.id }.coerceAtLeast(0)
             val remoteOrder = chapters.indexOfFirst { it.chapter.id == crossing.chapterId }.coerceAtLeast(0)
-            val herePointPlace = when (herePos) {
-                is StripPosition -> herePos.page
-                is TextPosition -> herePos.section
-                null -> null
-            }
-            val badges = ConflictComparison.compare(
-                here = ConflictPoint(at = herePos?.at, chapterOrder = hereOrder, place = herePointPlace),
-                remote = ConflictPoint(at = crossing.at, chapterOrder = remoteOrder, place = crossing.page),
-            )
-            val unknownDate = stringResource(R.string.conflict_date_unknown)
-            ConflictSheet(
-                here = ConflictOption(
-                    side = ConflictSide.HERE,
-                    position = herePlaceText,
-                    date = herePos?.at?.let { conflictDateText(it) } ?: unknownDate,
-                    device = stringResource(R.string.conflict_device_this),
-                    moreRecent = badges.moreRecent == ConflictSide.HERE,
-                    furtherAhead = badges.furtherAhead == ConflictSide.HERE,
-                ),
-                remote = ConflictOption(
-                    side = ConflictSide.REMOTE,
-                    position = remotePlaceText,
-                    date = conflictDateText(crossing.at),
-                    device = stringResource(R.string.conflict_device_other),
-                    moreRecent = badges.moreRecent == ConflictSide.REMOTE,
-                    furtherAhead = badges.furtherAhead == ConflictSide.REMOTE,
-                ),
-                book = false,
-                onConfirm = { side ->
+            CrossChapterConflictSheet(
+                hereChapter = here,
+                herePosition = hereRow?.progress?.position,
+                hereOrder = hereOrder,
+                remote = crossing,
+                remoteOrder = remoteOrder,
+                onConfirm = { side, chosenPlace ->
+                    val openReader = openReaderAfterConflict
                     choosingConflict = false
-                    val chosenPlace = if (side == ConflictSide.HERE) herePlaceText else remotePlaceText
+                    openReaderAfterConflict = false
                     scope.launch {
                         val undo = withContext(Dispatchers.IO) {
                             store.resolveCrossChapterConflict(here.id, crossing, side)
                         }
-                        usedOther++
                         val message = resources.getString(
                             if (side == ConflictSide.HERE) R.string.conflict_kept_here else R.string.conflict_used_kavita,
                             chosenPlace,
                         )
-                        val answer = notices.showUndoNotice(message, resources.getString(R.string.undo))
-                        if (answer == SnackbarResult.ActionPerformed) {
-                            withContext(Dispatchers.IO) { store.undoConflictChoice(undo) }
+                        if (openReader) {
+                            val chosenChapterId = if (side == ConflictSide.HERE) here.id else crossing.chapterId
+                            onOpenChapterAfterConflict(chosenChapterId, PendingConflictUndo(chosenChapterId, message, undo))
+                        } else {
                             usedOther++
+                            val answer = notices.showUndoNotice(message, resources.getString(R.string.undo))
+                            if (answer == SnackbarResult.ActionPerformed) {
+                                withContext(Dispatchers.IO) { store.undoConflictChoice(undo) }
+                                usedOther++
+                            }
                         }
                     }
                 },
-                onDecideLater = { choosingConflict = false },
+                onDecideLater = {
+                    choosingConflict = false
+                    openReaderAfterConflict = false
+                },
             )
         }
         if (downloadSheet && canDownload) {
@@ -584,7 +557,10 @@ internal fun WorkScreen(
             item(key = "continue") {
                 if (crossing != null && here != null) {
                     Button(
-                        onClick = { choosingConflict = true },
+                        onClick = {
+                            openReaderAfterConflict = false
+                            choosingConflict = true
+                        },
                         modifier = Modifier.padding(16.dp).sizeIn(minHeight = 48.dp),
                     ) {
                         Text(stringResource(R.string.conflict_where_to_continue))
@@ -675,7 +651,12 @@ internal fun WorkScreen(
                             },
                             onClick = {
                                 if (!selecting) {
-                                    onOpenChapter(row.chapter.id)
+                                    if (crossing != null && here != null && (row.chapter.id == here.id || row.chapter.id == crossing.chapterId)) {
+                                        openReaderAfterConflict = true
+                                        choosingConflict = true
+                                    } else {
+                                        onOpenChapter(row.chapter.id)
+                                    }
                                 } else {
                                     selection = ArrayList(if (checked) selection - row.chapter.id else selection + row.chapter.id)
                                 }
