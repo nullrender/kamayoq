@@ -66,10 +66,15 @@ internal fun HomeSectionTitle(@StringRes title: Int) {
  * covers under it, the next one cut by the screen's edge, with no scrolling by itself.
  */
 @Composable
-internal fun ContinueSection(items: List<ContinueItem>, onOpenWork: (String) -> Unit, onRead: (String, String) -> Unit) {
+internal fun ContinueSection(
+    items: List<ContinueItem>,
+    onOpenWork: (String) -> Unit,
+    onRead: (String, String) -> Unit,
+    onOpenConflict: (String) -> Unit = onOpenWork,
+) {
     Column {
         HomeSectionTitle(R.string.home_continue_title)
-        ContinueCard(items.first(), onOpenWork, onRead)
+        ContinueCard(items.first(), onOpenWork, onRead, onOpenConflict)
         if (items.size > 1) {
             val strip = items.drop(1)
             // A new first cover starts the strip again, even after a drag. A list keyed by work keeps
@@ -82,7 +87,7 @@ internal fun ContinueSection(items: List<ContinueItem>, onOpenWork: (String) -> 
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.padding(top = 14.dp),
                 ) {
-                    items(strip, key = { it.work.id }) { item -> StripCover(item, onOpenWork, onRead) }
+                    items(strip, key = { it.work.id }) { item -> StripCover(item, onOpenConflict, onRead) }
                 }
             }
         }
@@ -97,13 +102,18 @@ private fun placeOf(item: ContinueItem): String {
 }
 
 // With two chapters in conflict the Work screen asks where to go on, before any reader opens
-// (progress contract, case 5): Home takes the person there instead.
-private fun goOn(item: ContinueItem, onOpenWork: (String) -> Unit, onRead: (String, String) -> Unit) {
-    if (item.crossing) onOpenWork(item.work.id) else onRead(item.work.id, item.target.id)
+// (progress contract, case 5): Home opens that sheet directly instead of the reader.
+private fun goOn(item: ContinueItem, onOpenConflict: (String) -> Unit, onRead: (String, String) -> Unit) {
+    if (item.crossing) onOpenConflict(item.work.id) else onRead(item.work.id, item.target.id)
 }
 
 @Composable
-private fun ContinueCard(item: ContinueItem, onOpenWork: (String) -> Unit, onRead: (String, String) -> Unit) {
+private fun ContinueCard(
+    item: ContinueItem,
+    onOpenWork: (String) -> Unit,
+    onRead: (String, String) -> Unit,
+    onOpenConflict: (String) -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val openPage = stringResource(R.string.home_open_page, item.work.title)
     Row(
@@ -143,11 +153,17 @@ private fun ContinueCard(item: ContinueItem, onOpenWork: (String) -> Unit, onRea
                 Text(time, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
             Spacer(modifier = Modifier.size(4.dp))
-            Button(onClick = { goOn(item, onOpenWork, onRead) }, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-                Icon(KamayoqIcons.play, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
+            Button(onClick = { goOn(item, onOpenConflict, onRead) }, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
+                if (!item.crossing) {
+                    Icon(KamayoqIcons.play, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
                 Text(
-                    if (item.goesOn) stringResource(R.string.home_continue, item.target.name) else stringResource(R.string.start_reading),
+                    when {
+                        item.crossing -> stringResource(R.string.conflict_where_to_continue)
+                        item.goesOn -> stringResource(R.string.home_continue, item.target.name)
+                        else -> stringResource(R.string.start_reading)
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -158,10 +174,10 @@ private fun ContinueCard(item: ContinueItem, onOpenWork: (String) -> Unit, onRea
 
 // A cover of the strip opens the reader where the work goes on, as the board's do.
 @Composable
-private fun StripCover(item: ContinueItem, onOpenWork: (String) -> Unit, onRead: (String, String) -> Unit) {
+private fun StripCover(item: ContinueItem, onOpenConflict: (String) -> Unit, onRead: (String, String) -> Unit) {
     Column(
         modifier = Modifier.width(76.dp).clip(RoundedCornerShape(8.dp))
-            .clickable(role = Role.Button) { goOn(item, onOpenWork, onRead) },
+            .clickable(role = Role.Button) { goOn(item, onOpenConflict, onRead) },
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         ProvisionalCover(item.work.title, initialSize = 110.sp, modifier = Modifier.size(width = 76.dp, height = 106.dp).clip(RoundedCornerShape(8.dp)))

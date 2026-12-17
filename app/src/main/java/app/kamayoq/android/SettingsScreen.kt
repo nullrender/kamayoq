@@ -562,6 +562,7 @@ internal fun HomeScreen(
     opened: List<String>,
     onOpenedChange: (List<String>) -> Unit,
     listState: LazyListState,
+    onOpenConflict: (String) -> Unit = onOpenWork,
 ) {
     // With no work at all, Home shows the ways in, as the first opening does: a folder chosen may be empty.
     if (firstOpening || (content != null && content.isEmpty && hasWorks == false)) {
@@ -581,7 +582,7 @@ internal fun HomeScreen(
         val continueReading = content?.continueReading.orEmpty()
         val arrived = content?.arrived.orEmpty()
         if (continueReading.isNotEmpty()) {
-            item(key = "continue") { ContinueSection(continueReading, onOpenWork, onRead) }
+            item(key = "continue") { ContinueSection(continueReading, onOpenWork, onRead, onOpenConflict) }
         }
         if (arrived.isNotEmpty()) {
             item(key = "arrived-title") { HomeSectionTitle(R.string.home_arrived_title) }

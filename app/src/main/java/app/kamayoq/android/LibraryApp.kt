@@ -160,6 +160,8 @@ fun LibraryApp(
     val reads = remember { FreshestReads() }
     var ignored by rememberSaveable(stateSaver = IGNORED_SAVER) { mutableStateOf<List<IgnoredFile>>(emptyList()) }
     var openWorkId by rememberSaveable { mutableStateOf<String?>(null) }
+    // One-shot request from Home's Continue card or strip to open the Work screen with the conflict sheet up.
+    var openConflictSheet by rememberSaveable { mutableStateOf(false) }
     var showIgnored by rememberSaveable { mutableStateOf(false) }
     var showKavita by rememberSaveable { mutableStateOf(false) }
     var showAbout by rememberSaveable { mutableStateOf(false) }
@@ -591,6 +593,7 @@ fun LibraryApp(
             news = WorkNews.NONE
             // A change made after the work is left was not made while its reader was open.
             readingSince = null
+            openConflictSheet = false
         }
     }
 
@@ -697,7 +700,10 @@ fun LibraryApp(
             )
         }
         workId != null -> {
-            BackHandler { openWorkId = null }
+            BackHandler {
+                openWorkId = null
+                openConflictSheet = false
+            }
             WorkScreen(
                 store = store,
                 covers = covers,
@@ -712,9 +718,14 @@ fun LibraryApp(
                     readingSince = System.currentTimeMillis()
                     readingChapterId = it
                 },
-                onBack = { openWorkId = null },
+                onBack = {
+                    openWorkId = null
+                    openConflictSheet = false
+                },
                 waitForSaves = { opening.turns.waitForSaves() },
                 downloadWifiOnly = downloadWifiOnly,
+                openConflict = openConflictSheet,
+                onConflictOpened = { openConflictSheet = false },
             )
         }
         showIgnored -> {
@@ -837,8 +848,16 @@ fun LibraryApp(
                             hasWorks = rows?.isNotEmpty(),
                             canRestore = empty,
                             onOpenLibrary = { tab = AppTab.LIBRARY },
-                            onOpenWork = { openWorkId = it },
+                            onOpenWork = {
+                                openConflictSheet = false
+                                openWorkId = it
+                            },
+                            onOpenConflict = {
+                                openConflictSheet = true
+                                openWorkId = it
+                            },
                             onRead = { work, chapter ->
+                                openConflictSheet = false
                                 readerFromHome = true
                                 homeReadingWork = work
                                 homeReadingSince = System.currentTimeMillis()
@@ -929,7 +948,10 @@ fun LibraryApp(
                             onPickBackup = { backupPicker.launch(arrayOf("*/*")) },
                             onConfirmRestore = { restores.confirm { backup -> withContext(Dispatchers.IO) { BackupRestore(store).apply(backup) } } },
                             onChooseFolder = { picker.launch(null) },
-                            onOpenWork = { openWorkId = it },
+                            onOpenWork = {
+                                openConflictSheet = false
+                                openWorkId = it
+                            },
                             onOpenIgnored = { showIgnored = true },
                             onOpenKavita = { showKavita = true },
                             searching = searching,

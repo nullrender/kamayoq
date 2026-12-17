@@ -130,6 +130,8 @@ internal fun WorkScreen(
     onBack: () -> Unit,
     waitForSaves: suspend () -> Unit = {},
     downloadWifiOnly: Boolean = DownloadPolicy.DEFAULT_WIFI_ONLY,
+    openConflict: Boolean = false,
+    onConflictOpened: () -> Unit = {},
 ) {
     var work by remember(workId) { mutableStateOf<StoredWork?>(null) }
     var workConnected by remember(workId) { mutableStateOf(false) }
@@ -149,6 +151,12 @@ internal fun WorkScreen(
     var stateVersion by remember(workId) { mutableStateOf(0) }
     var choosingState by rememberSaveable(workId) { mutableStateOf(false) }
     var choosingConflict by rememberSaveable(workId) { mutableStateOf(false) }
+    LaunchedEffect(workId, openConflict) {
+        if (openConflict) {
+            choosingConflict = true
+            onConflictOpened()
+        }
+    }
     // Choosing chapters to mark (board SinteseObra, "Selecionar capítulos"); kept as the screen is recreated.
     var selecting by rememberSaveable(workId) { mutableStateOf(false) }
     var selection by rememberSaveable(workId) { mutableStateOf(ArrayList<String>()) }
@@ -353,7 +361,7 @@ internal fun WorkScreen(
         // The two sides went to different chapters: where to reopen is the person's (contract, case 5).
         val crossing = others.firstOrNull { it.reason == LibraryStore.CONFLICT && resume != null && it.chapterId != resume?.id }
         val here = resume
-        LaunchedEffect(othersLoaded, crossing) {
+        LaunchedEffect(othersLoaded, crossing, choosingConflict) {
             // Only clear after alternatives are loaded so screen rotation keeps an open sheet.
             if (othersLoaded && crossing == null) choosingConflict = false
         }
