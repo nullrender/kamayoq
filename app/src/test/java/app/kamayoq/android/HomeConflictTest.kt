@@ -4,15 +4,12 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
-import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import app.kamayoq.core.library.FileStamp
 import app.kamayoq.core.library.FolderConvention
@@ -56,22 +53,15 @@ class HomeConflictTest {
         compose.waitUntil(30_000) { compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty() }
 
     @Test
-    fun `dado um conflito entre dois capítulos, quando toco Continuar no Início, então abre a Obra com Onde continuar e a folha mostra as duas posições`() {
+    fun `dado um conflito entre dois capítulos, quando toco Onde continuar no cartão do Início, então a folha mostra as duas posições`() {
         crossingChapters()
         compose.setContent { LibraryApp(app.store, folder, app.opening, app.backups, app.kavita, app.kavitaSync, "test-device", app.restores) }
         waitFor(app.getString(R.string.nav_home))
         compose.onNodeWithText(app.getString(R.string.nav_home)).performClick()
-        val continueCap1 = app.getString(R.string.home_continue, "Cap. 1")
-        waitFor(continueCap1)
-
-        compose.onNode(hasText(continueCap1) and hasClickAction()).performClick()
-
         val whereToContinue = app.getString(R.string.conflict_where_to_continue)
         waitFor(whereToContinue)
-        if (compose.onAllNodes(hasText(whereToContinue) and hasAnyAncestor(hasScrollAction())).fetchSemanticsNodes().isNotEmpty()) {
-            compose.onNodeWithText(whereToContinue).performScrollTo()
-        }
-        compose.onNodeWithText(whereToContinue).performClick()
+
+        compose.onNode(hasText(whereToContinue) and hasClickAction()).performClick()
 
         waitFor(app.getString(R.string.conflict_title))
         val herePlace = app.getString(R.string.conflict_chapter_position, "Cap. 1", app.getString(R.string.position_page, 6, 20))
