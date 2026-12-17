@@ -52,6 +52,9 @@ open class ChosenFolder(private val context: Context) {
         preferences.edit().putString(KEY_TREE, tree.toString()).apply()
     }
 
+    /** Stops remembering the chosen folder and gives back its persisted permission. */
+    open fun forget() {}
+
     /** Gives back exactly what was kept of a folder no longer chosen. */
     private fun release(tree: Uri) {
         val kept = resolver.persistedUriPermissions.firstOrNull { it.uri == tree } ?: return

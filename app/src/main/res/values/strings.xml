@@ -540,4 +540,29 @@
     <string name="settings_download_wifi_only_on">On · doesn\'t download on mobile data or on a network that charges for use</string>
     <string name="settings_download_wifi_only_off">Off · downloads on any network</string>
     <string name="download_wifi_only_blocked">Didn\'t download: this network is mobile data or charges for use. Ask again on a regular Wi-Fi.</string>
+    <!-- Stopping to watch the local folder (slice 7, item 2): keeps progress by default, never deletes files. -->
+    <string name="folder_stop_watching">Stop watching folder…</string>
+    <string name="folder_stop_watching_title">Stop watching this folder?</string>
+    <string name="folder_stop_watching_no_works">No works from this folder are in the Library.</string>
+    <plurals name="folder_stop_watching_works">
+        <item quantity="one">%d work leaves the Library and Home.</item>
+        <item quantity="other">%d works leave the Library and Home.</item>
+    </plurals>
+    <string name="folder_stop_watching_keeps_progress">Your progress, read marks and reading states stay saved in Kamayoq. Choosing the same folder again brings them back.</string>
+    <plurals name="folder_stop_watching_keeps_progress_chapters">
+        <item quantity="one">Your progress on %d chapter, read marks and reading states stay saved in Kamayoq. Choosing the same folder again brings them back.</item>
+        <item quantity="other">Your progress on %d chapters, read marks and reading states stay saved in Kamayoq. Choosing the same folder again brings them back.</item>
+    </plurals>
+    <string name="folder_stop_watching_deletes_progress">Your progress, read marks and reading states from this folder will be permanently deleted. Works from Kavita stay.</string>
+    <plurals name="folder_stop_watching_deletes_progress_chapters">
+        <item quantity="one">Your progress on %d chapter, read marks and reading states from this folder will be permanently deleted. Works from Kavita stay.</item>
+        <item quantity="other">Your progress on %d chapters, read marks and reading states from this folder will be permanently deleted. Works from Kavita stay.</item>
+    </plurals>
+    <string name="folder_stop_watching_files_stay">No file in the folder is deleted.</string>
+    <string name="folder_stop_watching_delete_choice">Also delete progress, read marks and reading states from this folder</string>
+    <string name="folder_stop_watching_confirm">Stop watching</string>
+    <string name="folder_stop_watching_confirm_delete">Stop watching and delete</string>
+    <string name="folder_stop_watching_cancel">Cancel</string>
+    <string name="folder_stopped_watching_kept">Stopped watching the folder. Your progress stayed saved and no file was deleted.</string>
+    <string name="folder_stopped_watching_deleted">Stopped watching the folder. Its progress was deleted from Kamayoq and no file was deleted.</string>
 </resources>

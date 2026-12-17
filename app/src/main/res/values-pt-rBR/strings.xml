@@ -465,4 +465,28 @@
     <string name="settings_download_wifi_only_on">Ligado · não baixa em dados móveis nem em rede que cobra pelo uso</string>
     <string name="settings_download_wifi_only_off">Desligado · baixa em qualquer rede</string>
     <string name="download_wifi_only_blocked">Não baixou: esta rede é de dados móveis ou cobra pelo uso. Peça de novo num Wi-Fi comum.</string>
+    <string name="folder_stop_watching">Deixar de acompanhar a pasta…</string>
+    <string name="folder_stop_watching_title">Deixar de acompanhar esta pasta?</string>
+    <string name="folder_stop_watching_no_works">Nenhuma obra desta pasta está na Biblioteca.</string>
+    <plurals name="folder_stop_watching_works">
+        <item quantity="one">%d obra sai da Biblioteca e do Início.</item>
+        <item quantity="other">%d obras saem da Biblioteca e do Início.</item>
+    </plurals>
+    <string name="folder_stop_watching_keeps_progress">Seu progresso, suas marcas e seus estados ficam guardados no Kamayoq. Escolher a mesma pasta de novo traz tudo de volta.</string>
+    <plurals name="folder_stop_watching_keeps_progress_chapters">
+        <item quantity="one">Seu progresso em %d capítulo, suas marcas e seus estados ficam guardados no Kamayoq. Escolher a mesma pasta de novo traz tudo de volta.</item>
+        <item quantity="other">Seu progresso em %d capítulos, suas marcas e seus estados ficam guardados no Kamayoq. Escolher a mesma pasta de novo traz tudo de volta.</item>
+    </plurals>
+    <string name="folder_stop_watching_deletes_progress">Seu progresso, suas marcas e seus estados desta pasta serão apagados sem volta. As obras do Kavita ficam.</string>
+    <plurals name="folder_stop_watching_deletes_progress_chapters">
+        <item quantity="one">Seu progresso em %d capítulo, suas marcas e seus estados desta pasta serão apagados sem volta. As obras do Kavita ficam.</item>
+        <item quantity="other">Seu progresso em %d capítulos, suas marcas e seus estados desta pasta serão apagados sem volta. As obras do Kavita ficam.</item>
+    </plurals>
+    <string name="folder_stop_watching_files_stay">Nenhum arquivo da pasta é apagado.</string>
+    <string name="folder_stop_watching_delete_choice">Também apagar o progresso, as marcas e os estados desta pasta</string>
+    <string name="folder_stop_watching_confirm">Deixar de acompanhar</string>
+    <string name="folder_stop_watching_confirm_delete">Deixar de acompanhar e apagar</string>
+    <string name="folder_stop_watching_cancel">Cancelar</string>
+    <string name="folder_stopped_watching_kept">A pasta deixou de ser acompanhada. Seu progresso continuou guardado e nenhum arquivo foi apagado.</string>
+    <string name="folder_stopped_watching_deleted">A pasta deixou de ser acompanhada. O progresso dela saiu do Kamayoq e nenhum arquivo foi apagado.</string>
 </resources>

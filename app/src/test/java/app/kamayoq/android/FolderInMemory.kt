@@ -47,6 +47,10 @@ class FolderInMemory(context: Context, var titles: List<String>) : ChosenFolder(
 
     override fun saved(): Uri? = tree.takeIf { chosen }
 
+    override fun forget() {
+        chosen = false
+    }
+
     override fun canRead(tree: Uri) = readable
 
     override fun canWrite(tree: Uri) = !readOnlyWithoutLibrary

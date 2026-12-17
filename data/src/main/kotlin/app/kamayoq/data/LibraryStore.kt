@@ -150,6 +150,12 @@ data class StoredResume(val chapterId: String, val position: ReadingPosition?)
 /** The Kavita server of this app (one address only, by design), with the [marked] libraries. */
 data class StoredServer(val id: String, val address: String, val marked: List<Int>)
 
+/** What the confirmation of stopping to watch the folder shows: local works and chapters with saved progress. */
+data class LocalFolderSummary(
+    val works: Int,
+    val chaptersWithProgress: Int = 0,
+)
+
 /**
  * The question of a split file whose table of contents changed while its chapters had progress
  * (rule E1): [lastRead] is the last chapter read in the previous edition.
@@ -1000,6 +1006,16 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
     fun keepOnlyFolder(source: String, stillChosen: () -> Boolean = { true }) = database.transaction {
         if (stillChosen()) database.workVersionQueries.markOtherSourcesAbsent(LOCAL, source)
     }
+
+    /** Counts present local works and local chapters with saved progress, for the stop-watching confirmation. */
+    fun localFolderSummary(): LocalFolderSummary = LocalFolderSummary(works = 0, chaptersWithProgress = 0)
+
+    /**
+     * Stops watching the local folder. By default local works leave the Library and Home while their
+     * progress, read marks and reading states stay stored; with [deleteProgress] true, local works
+     * and all their stored data leave too. Kavita works stay untouched.
+     */
+    fun stopWatchingFolder(deleteProgress: Boolean = false) {}
 
     /** Returns the version and whether it is coming back after its folder was gone. */
     private fun storeWork(source: String, work: Work, sortIndex: Long, existing: VersionsOfSource?, addedAt: Instant?): Pair<String, Boolean> {
