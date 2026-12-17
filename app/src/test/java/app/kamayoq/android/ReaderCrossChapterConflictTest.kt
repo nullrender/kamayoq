@@ -776,4 +776,78 @@ class ReaderCrossChapterConflictTest {
         assertEquals(setup.remoteChapterId, app.store.openConflicts()[setup.workId]?.chapterId)
         assertFalse(app.store.alternatives(setup.workId).any { it.reason == LibraryStore.PREVIOUS })
     }
+
+    @Test
+    fun `dado um conflito entre capítulos aberto pelo leitor, quando toco em próximo capítulo logo depois de confirmar enquanto a gravação espera, então a escolha fica gravada com o aviso de Desfazer ou nada fica gravado e nenhum capítulo em disputa abre sem perguntar`() {
+        val setup = setupReadableCrossChapterConflict("reader-confirm-then-next")
+        openChapterFromWork("Cap. 1429", totalPages = 28)
+        ensureReaderControlsShown()
+        waitFor("Release That Witch · Cap. 1429", timeoutMs = 5_000)
+
+        compose.onNodeWithContentDescription(text(R.string.reader_next_chapter)).performClick()
+        waitFor(text(R.string.conflict_title), timeoutMs = 5_000)
+
+        val saveGateHeld = CountDownLatch(1)
+        val releaseSaveGate = CountDownLatch(1)
+        val holder = thread {
+            runBlocking {
+                setup.opening.turns.afterSaves {
+                    saveGateHeld.countDown()
+                    releaseSaveGate.await(10, TimeUnit.SECONDS)
+                }
+            }
+        }
+        try {
+            assertTrue(saveGateHeld.await(5, TimeUnit.SECONDS))
+
+            tap(optionCard(R.string.conflict_side_kavita))
+            compose.onNodeWithText(text(R.string.conflict_continue_here)).assertIsEnabled()
+            tapText(text(R.string.conflict_continue_here))
+            waitUntilGone(text(R.string.conflict_continue_here))
+            compose.waitForIdle()
+
+            compose.onNodeWithContentDescription(text(R.string.reader_next_chapter)).performClick()
+            compose.waitForIdle()
+            // The confirmation must wait in OpeningTurns rather than writing while saves are held.
+            assertEquals(setup.remoteChapterId, app.store.openConflicts()[setup.workId]?.chapterId)
+
+            releaseSaveGate.countDown()
+            holder.join(5_000)
+            runBlocking { setup.opening.turns.waitForSaves() }
+
+            // Wait briefly for any uncancelled write on IO so a silent change cannot slip past the check.
+            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1_500)
+            while (System.nanoTime() < deadline && app.store.openConflicts()[setup.workId] != null) {
+                compose.waitForIdle()
+                Thread.sleep(20)
+            }
+            compose.waitForIdle()
+
+            if (app.store.openConflicts()[setup.workId] != null) {
+                assertEquals(setup.hereChapterId, app.store.resumeChapter(setup.workId)?.id)
+                assertEquals(setup.remoteChapterId, app.store.openConflicts()[setup.workId]?.chapterId)
+                assertFalse(app.store.alternatives(setup.workId).any { it.reason == LibraryStore.PREVIOUS })
+                compose.onNodeWithContentDescription(text(R.string.reader_page_label, 20, 40)).assertDoesNotExist()
+                compose.onNodeWithContentDescription(text(R.string.reader_page_label, 5, 20)).assertDoesNotExist()
+                compose.waitUntil(5_000) {
+                    compose.onAllNodes(hasText(text(R.string.conflict_title))).fetchSemanticsNodes().isNotEmpty() ||
+                        compose.onAllNodes(hasContentDescription(text(R.string.reader_page_label, 1, 28))).fetchSemanticsNodes().isNotEmpty()
+                }
+            } else {
+                assertEquals(setup.remoteChapterId, app.store.resumeChapter(setup.workId)?.id)
+                assertTrue(app.store.alternatives(setup.workId).any { it.reason == LibraryStore.PREVIOUS && it.chapterId == setup.hereChapterId && it.page == 4 })
+                waitForDescription(text(R.string.reader_page_label, 20, 40))
+                val remotePlace = text(R.string.conflict_chapter_position, "Cap. 1430", text(R.string.position_page, 20, 40))
+                val notice = text(R.string.conflict_used_kavita, remotePlace)
+                waitFor(notice, timeoutMs = 5_000)
+                compose.onNode(hasText(notice)).assertIsDisplayed()
+                compose.onNode(hasText(text(R.string.undo)) and hasClickAction()).assertIsDisplayed()
+                ensureReaderControlsShown()
+                waitFor("Release That Witch · Cap. 1430", timeoutMs = 5_000)
+            }
+        } finally {
+            releaseSaveGate.countDown()
+            holder.join(5_000)
+        }
+    }
 }
