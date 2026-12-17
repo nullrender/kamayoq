@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -54,6 +55,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -67,11 +69,8 @@ import app.kamayoq.core.library.IgnoredFile
 import app.kamayoq.core.library.StateFilter
 import app.kamayoq.core.library.WorkType
 import app.kamayoq.core.progress.ReadingState
-import app.kamayoq.core.reader.ImageMode
 import app.kamayoq.core.reader.ImageModeChoice
-import app.kamayoq.core.reader.ImageModeSettings
 import app.kamayoq.core.reader.TextLookChoices
-import app.kamayoq.core.reader.TextSettings
 import app.kamayoq.data.BackupExport
 import app.kamayoq.data.BackupRestore
 import app.kamayoq.data.BackupResult
@@ -164,10 +163,9 @@ fun LibraryApp(
     var showIgnored by rememberSaveable { mutableStateOf(false) }
     var showKavita by rememberSaveable { mutableStateOf(false) }
     var showAbout by rememberSaveable { mutableStateOf(false) }
+    var showReadingSettings by rememberSaveable { mutableStateOf(false) }
     var generalTextLook by remember { mutableStateOf(TextLookChoices.NONE) }
     var generalImageMode by remember { mutableStateOf(ImageModeChoice.AUTOMATIC) }
-    var showTextSettings by rememberSaveable { mutableStateOf(false) }
-    var showImageSettings by rememberSaveable { mutableStateOf(false) }
     // Serializes general reading default saves off the main thread in tap order.
     val readingDefaultsLock = remember { Mutex() }
     var readingDefaultsVersion by remember { mutableStateOf(0L) }
@@ -731,6 +729,16 @@ fun LibraryApp(
                 onBack = { showAbout = false },
             )
         }
+        showReadingSettings -> {
+            ReadingSettingsScreen(
+                textLook = generalTextLook,
+                onTextLookChange = ::saveGeneralTextLook,
+                imageMode = generalImageMode,
+                onImageModeChange = ::saveGeneralImageMode,
+                systemDark = isSystemInDarkTheme(),
+                onBack = { showReadingSettings = false },
+            )
+        }
         showKavita -> {
             val closeKavita: () -> Unit = {
                 kavita.keyDraft.value = ""
@@ -789,11 +797,7 @@ fun LibraryApp(
                 query = ""
                 listToRestore = true
             }
-            // Back closes an open panel or confirmation in Settings first, keeping Settings open (AGENTS.md).
-            BackHandler(enabled = tab == AppTab.SETTINGS && (showTextSettings || showImageSettings)) {
-                showTextSettings = false
-                showImageSettings = false
-            }
+            // Back closes an open confirmation in Settings first, keeping Settings open (AGENTS.md).
             BackHandler(enabled = tab == AppTab.SETTINGS && confirmingDisconnect) {
                 if (!disconnectingKavita) dismissDisconnectKavita()
             }
@@ -904,32 +908,8 @@ fun LibraryApp(
                                 onDismissStopWatchingFolder = dismissStopWatchingFolder,
                                 textLook = generalTextLook,
                                 imageMode = generalImageMode,
-                                onOpenTextSettings = {
-                                    showImageSettings = false
-                                    showTextSettings = true
-                                },
-                                onOpenImageSettings = {
-                                    showTextSettings = false
-                                    showImageSettings = true
-                                },
+                                onOpenReadingSettings = { showReadingSettings = true },
                             )
-                            if (showTextSettings) {
-                                TextSettingsPanel(
-                                    settings = TextSettings(generalTextLook, own = null),
-                                    onSettings = { changed -> saveGeneralTextLook(changed.general) },
-                                    systemDark = isSystemInDarkTheme(),
-                                    onDismiss = { showTextSettings = false },
-                                    generalOnly = true,
-                                )
-                            }
-                            if (showImageSettings) {
-                                ImageSettingsSheet(
-                                    settings = ImageModeSettings(general = generalImageMode, own = null, detected = ImageMode.STRIP),
-                                    onSettings = { changed -> saveGeneralImageMode(changed.general) },
-                                    generalOnly = true,
-                                    onDismiss = { showImageSettings = false },
-                                )
-                            }
                         }
                         AppTab.LIBRARY -> LibraryScreen(
                             rows = rows,
@@ -1239,14 +1219,21 @@ internal fun Screen(
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onBack, modifier = Modifier.padding(start = 4.dp, top = 8.dp)) {
+                TextButton(
+                    onClick = onBack,
+                    modifier = Modifier.padding(start = 4.dp, top = 8.dp).sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                ) {
                     Text(stringResource(R.string.back))
                 }
                 Spacer(modifier = Modifier.weight(1f))
                 actions()
             }
             if (title.isNotEmpty()) {
-                Text(title, modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    title,
+                    modifier = Modifier.padding(horizontal = 16.dp).semantics { heading() },
+                    style = MaterialTheme.typography.headlineSmall,
+                )
             }
             content()
         }

@@ -18,7 +18,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +55,7 @@ import app.kamayoq.core.reader.PageThemes
 import app.kamayoq.core.reader.ReaderFlow
 import app.kamayoq.core.reader.ReadingFont
 import app.kamayoq.core.reader.TextEdit
+import app.kamayoq.core.reader.TextLook
 import app.kamayoq.core.reader.TextNumber
 import app.kamayoq.core.reader.TextProperty
 import app.kamayoq.core.reader.TextRestore
@@ -81,15 +81,14 @@ internal fun TextSettingsPanel(
     hyphenates: Boolean = true,
     systemDark: Boolean,
     onDismiss: () -> Unit,
-    generalOnly: Boolean = false,
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         dragHandle = { SheetHandle() },
-        scrimColor = if (generalOnly) BottomSheetDefaults.ScrimColor else Color.Transparent,
+        scrimColor = Color.Transparent,
     ) {
-        TextSettingsContent(settings, onSettings, type, flow, onFlow, touchExploration, hyphenates, systemDark, generalOnly)
+        TextSettingsContent(settings, onSettings, type, flow, onFlow, touchExploration, hyphenates, systemDark)
     }
 }
 
@@ -104,11 +103,9 @@ internal fun TextSettingsContent(
     touchExploration: Boolean = false,
     hyphenates: Boolean = true,
     systemDark: Boolean,
-    generalOnly: Boolean = false,
 ) {
     // "All" first, as the design's default: a change made without looking at the selector reaches every text work.
-    var savedScope by rememberSaveable { mutableStateOf(TextScope.ALL_TEXT_WORKS) }
-    val scope = if (generalOnly) TextScope.ALL_TEXT_WORKS else savedScope
+    var scope by rememberSaveable { mutableStateOf(TextScope.ALL_TEXT_WORKS) }
     var tab by rememberSaveable { mutableStateOf(0) }
     var notice by remember { mutableStateOf<Pair<TextRestore, TextSettings?>?>(null) }
     val shown = settings.shown(scope)
@@ -122,13 +119,7 @@ internal fun TextSettingsContent(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.reader_panel_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             val restoreDescription = stringResource(if (scope == TextScope.ALL_TEXT_WORKS) R.string.reader_restore_all_description else R.string.reader_restore_work_description)
-            val restoreLabel = stringResource(
-                when {
-                    generalOnly -> R.string.reader_restore_general_defaults
-                    scope == TextScope.ALL_TEXT_WORKS -> R.string.reader_restore_all
-                    else -> R.string.reader_restore_work
-                },
-            )
+            val restoreLabel = stringResource(if (scope == TextScope.ALL_TEXT_WORKS) R.string.reader_restore_all else R.string.reader_restore_work)
             TextButton(
                 onClick = {
                     val before = settings
@@ -145,16 +136,13 @@ internal fun TextSettingsContent(
                 )
             }
         }
-        if (!generalOnly) {
-            Label(stringResource(R.string.reader_scope))
-            Choices {
-                Choice(scope == TextScope.THIS_WORK, stringResource(R.string.reader_scope_work), Modifier.weight(1f)) { savedScope = TextScope.THIS_WORK }
-                Choice(scope == TextScope.ALL_TEXT_WORKS, stringResource(R.string.reader_scope_all), Modifier.weight(1f)) { savedScope = TextScope.ALL_TEXT_WORKS }
-            }
+        Label(stringResource(R.string.reader_scope))
+        Choices {
+            Choice(scope == TextScope.THIS_WORK, stringResource(R.string.reader_scope_work), Modifier.weight(1f)) { scope = TextScope.THIS_WORK }
+            Choice(scope == TextScope.ALL_TEXT_WORKS, stringResource(R.string.reader_scope_all), Modifier.weight(1f)) { scope = TextScope.ALL_TEXT_WORKS }
         }
         Note(
             when {
-                generalOnly -> stringResource(R.string.reader_note_general_only)
                 scope == TextScope.ALL_TEXT_WORKS && ownNames != null -> stringResource(R.string.reader_note_all_own, ownNames)
                 scope == TextScope.ALL_TEXT_WORKS -> stringResource(R.string.reader_note_all)
                 ownNames != null -> stringResource(R.string.reader_note_work_own, ownNames)
@@ -162,86 +150,116 @@ internal fun TextSettingsContent(
             },
         )
         notice?.let { (outcome, before) ->
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).background(MaterialTheme.colorScheme.inverseSurface, RoundedCornerShape(12.dp))
-                    .padding(horizontal = 12.dp).announced(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    when (outcome) {
-                        TextRestore.GENERAL_DEFAULTS -> if (generalOnly) {
-                            stringResource(R.string.reader_restored_general_only)
-                        } else {
-                            before?.own?.properties?.map { propertyName(it) }?.joinToString(", ")
-                                ?.let { stringResource(R.string.reader_restored_all_keeps, it) } ?: stringResource(R.string.reader_restored_all)
-                        }
-                        TextRestore.OWN_DISCARDED -> stringResource(R.string.reader_restored_work)
-                        TextRestore.ALREADY_GENERAL -> stringResource(R.string.reader_already_general)
-                    },
-                    color = MaterialTheme.colorScheme.inverseOnSurface,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.weight(1f).padding(vertical = 10.dp),
-                )
-                if (before != null) {
-                    TextButton(onClick = { notice = null; onSettings(before) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(stringResource(R.string.undo), color = MaterialTheme.colorScheme.inversePrimary)
-                    }
-                }
+            val message = when (outcome) {
+                TextRestore.GENERAL_DEFAULTS ->
+                    before?.own?.properties?.map { propertyName(it) }?.joinToString(", ")
+                        ?.let { stringResource(R.string.reader_restored_all_keeps, it) } ?: stringResource(R.string.reader_restored_all)
+                TextRestore.OWN_DISCARDED -> stringResource(R.string.reader_restored_work)
+                TextRestore.ALREADY_GENERAL -> stringResource(R.string.reader_already_general)
             }
+            TextRestoreNoticeBanner(
+                message = message,
+                onUndo = before?.let { previous -> { notice = null; onSettings(previous) } },
+            )
         }
         Choices(Modifier.padding(top = 12.dp)) {
             Choice(tab == 0, stringResource(R.string.reader_tab_text), Modifier.weight(1f), role = Role.Tab) { tab = 0 }
             Choice(tab == 1, stringResource(R.string.reader_tab_look), Modifier.weight(1f), role = Role.Tab) { tab = 1 }
         }
         if (tab == 0) {
-            Label(stringResource(R.string.reader_font))
-            val fonts = readingFonts()
-            Choices {
-                for (font in ReadingFont.entries) {
-                    val (short, full) = FONT_NAMES.getValue(font)
-                    Choice(shown.font == font, short, Modifier.weight(1f), fontFamily = fonts[font], description = full) { edit(TextEdit.Font(font)) }
-                }
-            }
-            NumberRow(TextNumber.SIZE, shown.size, R.string.reader_size, R.string.reader_size_slider, R.string.reader_size_down, R.string.reader_size_up, ::edit)
-            NumberRow(TextNumber.LINE_HEIGHT, shown.lineHeight, R.string.reader_line_height, R.string.reader_line_height, R.string.reader_line_height_down, R.string.reader_line_height_up, ::edit)
-            NumberRow(
-                TextNumber.PARAGRAPH_SPACING, shown.paragraphSpacing, R.string.reader_paragraphs, R.string.reader_paragraphs_slider,
-                R.string.reader_paragraphs_down, R.string.reader_paragraphs_up, ::edit,
-                floor = if (shown.indent) TextNumber.PARAGRAPH_SPACING.min else TextSettings.MIN_INDENTLESS_SPACING,
-            )
-            NumberRow(TextNumber.MARGIN, shown.margin, R.string.reader_margins, R.string.reader_margins_slider, R.string.reader_margins_down, R.string.reader_margins_up, ::edit)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                Toggle(shown.indent, stringResource(R.string.reader_indent), Modifier.weight(1f)) { edit(TextEdit.Indent(it)) }
-                Toggle(shown.justify, stringResource(R.string.reader_justify), Modifier.weight(1.6f)) { edit(TextEdit.Justify(it)) }
-            }
-            if (shown.justify && !hyphenates) Note(stringResource(R.string.reader_no_hyphenation))
+            TextTypographyControls(shown = shown, hyphenates = hyphenates, onEdit = ::edit)
         } else {
-            if (!generalOnly) {
-                Label(stringResource(R.string.reader_mode))
-                Choices {
-                    Choice(flow == ReaderFlow.SCROLL, stringResource(R.string.reader_mode_scroll), Modifier.weight(1f), enabled = !touchExploration) { onFlow(ReaderFlow.SCROLL) }
-                    Choice(flow == ReaderFlow.PAGES, stringResource(R.string.reader_mode_pages), Modifier.weight(1f), enabled = !touchExploration) { onFlow(ReaderFlow.PAGES) }
-                }
-                Note(
-                    stringResource(
-                        when {
-                            touchExploration -> R.string.reader_mode_talkback
-                            type == WorkType.NOVELS -> R.string.reader_mode_default_novels
-                            else -> R.string.reader_mode_default_books
-                        },
-                    ),
-                )
-            }
-            Label(stringResource(R.string.reader_theme))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().selectableGroup()) {
-                for (theme in PageTheme.entries) ThemeChoice(theme, shown.theme == theme, systemDark, Modifier.weight(1f)) { edit(TextEdit.Theme(theme)) }
-            }
-            Note(stringResource(R.string.reader_theme_note))
-            Label(stringResource(R.string.reader_footer))
+            Label(stringResource(R.string.reader_mode))
             Choices {
-                Choice(shown.footer == FooterContent.ALL, stringResource(R.string.reader_footer_all), Modifier.weight(1f)) { edit(TextEdit.Footer(FooterContent.ALL)) }
-                Choice(shown.footer == FooterContent.PROGRESS, stringResource(R.string.reader_footer_progress), Modifier.weight(1.3f)) { edit(TextEdit.Footer(FooterContent.PROGRESS)) }
-                Choice(shown.footer == FooterContent.NOTHING, stringResource(R.string.reader_footer_nothing), Modifier.weight(1f)) { edit(TextEdit.Footer(FooterContent.NOTHING)) }
+                Choice(flow == ReaderFlow.SCROLL, stringResource(R.string.reader_mode_scroll), Modifier.weight(1f), enabled = !touchExploration) { onFlow(ReaderFlow.SCROLL) }
+                Choice(flow == ReaderFlow.PAGES, stringResource(R.string.reader_mode_pages), Modifier.weight(1f), enabled = !touchExploration) { onFlow(ReaderFlow.PAGES) }
+            }
+            Note(
+                stringResource(
+                    when {
+                        touchExploration -> R.string.reader_mode_talkback
+                        type == WorkType.NOVELS -> R.string.reader_mode_default_novels
+                        else -> R.string.reader_mode_default_books
+                    },
+                ),
+            )
+            TextAppearanceControls(shown = shown, systemDark = systemDark, onEdit = ::edit)
+        }
+    }
+}
+
+/** Font, sizes, spacing, margins, indent and justification shared by the reader panel and Settings › Reading. */
+@Composable
+internal fun TextTypographyControls(
+    shown: TextLook,
+    hyphenates: Boolean = true,
+    fonts: Map<ReadingFont, FontFamily> = readingFonts(),
+    onEdit: (TextEdit) -> Unit,
+) {
+    Label(stringResource(R.string.reader_font))
+    Choices {
+        for (font in ReadingFont.entries) {
+            val (short, full) = FONT_NAMES.getValue(font)
+            Choice(shown.font == font, short, Modifier.weight(1f), fontFamily = fonts[font], description = full) { onEdit(TextEdit.Font(font)) }
+        }
+    }
+    NumberRow(TextNumber.SIZE, shown.size, R.string.reader_size, R.string.reader_size_slider, R.string.reader_size_down, R.string.reader_size_up, onEdit)
+    NumberRow(TextNumber.LINE_HEIGHT, shown.lineHeight, R.string.reader_line_height, R.string.reader_line_height, R.string.reader_line_height_down, R.string.reader_line_height_up, onEdit)
+    NumberRow(
+        TextNumber.PARAGRAPH_SPACING, shown.paragraphSpacing, R.string.reader_paragraphs, R.string.reader_paragraphs_slider,
+        R.string.reader_paragraphs_down, R.string.reader_paragraphs_up, onEdit,
+        floor = if (shown.indent) TextNumber.PARAGRAPH_SPACING.min else TextSettings.MIN_INDENTLESS_SPACING,
+    )
+    NumberRow(TextNumber.MARGIN, shown.margin, R.string.reader_margins, R.string.reader_margins_slider, R.string.reader_margins_down, R.string.reader_margins_up, onEdit)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+        Toggle(shown.indent, stringResource(R.string.reader_indent), Modifier.weight(1f)) { onEdit(TextEdit.Indent(it)) }
+        Toggle(shown.justify, stringResource(R.string.reader_justify), Modifier.weight(1.6f)) { onEdit(TextEdit.Justify(it)) }
+    }
+    if (shown.justify && !hyphenates) Note(stringResource(R.string.reader_no_hyphenation))
+}
+
+/** Page theme and footer controls shared by the reader panel and Settings › Reading. */
+@Composable
+internal fun TextAppearanceControls(
+    shown: TextLook,
+    systemDark: Boolean,
+    onEdit: (TextEdit) -> Unit,
+) {
+    Label(stringResource(R.string.reader_theme))
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().selectableGroup()) {
+        for (theme in PageTheme.entries) ThemeChoice(theme, shown.theme == theme, systemDark, Modifier.weight(1f)) { onEdit(TextEdit.Theme(theme)) }
+    }
+    Note(stringResource(R.string.reader_theme_note))
+    Label(stringResource(R.string.reader_footer))
+    Choices {
+        Choice(shown.footer == FooterContent.ALL, stringResource(R.string.reader_footer_all), Modifier.weight(1f)) { onEdit(TextEdit.Footer(FooterContent.ALL)) }
+        Choice(shown.footer == FooterContent.PROGRESS, stringResource(R.string.reader_footer_progress), Modifier.weight(1.3f)) { onEdit(TextEdit.Footer(FooterContent.PROGRESS)) }
+        Choice(shown.footer == FooterContent.NOTHING, stringResource(R.string.reader_footer_nothing), Modifier.weight(1f)) { onEdit(TextEdit.Footer(FooterContent.NOTHING)) }
+    }
+}
+
+/** Inline notice shown after restoring text defaults, with an optional Undo action. */
+@Composable
+internal fun TextRestoreNoticeBanner(
+    message: String,
+    onUndo: (() -> Unit)? = null,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+            .background(MaterialTheme.colorScheme.inverseSurface, RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp)
+            .announced(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            message,
+            color = MaterialTheme.colorScheme.inverseOnSurface,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.weight(1f).padding(vertical = 10.dp),
+        )
+        if (onUndo != null) {
+            TextButton(onClick = onUndo, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(stringResource(R.string.undo), color = MaterialTheme.colorScheme.inversePrimary)
             }
         }
     }
@@ -266,7 +284,7 @@ private val FONT_FILES = mapOf(
 /** Each font's button is written in that font (DESIGN, panel), from the same files the page reads. */
 @OptIn(ExperimentalTextApi::class)
 @Composable
-private fun readingFonts(): Map<ReadingFont, FontFamily> {
+internal fun readingFonts(): Map<ReadingFont, FontFamily> {
     val assets = LocalContext.current.assets
     return remember(assets) { FONT_FILES.mapValues { (_, file) -> FontFamily(Font("reader/fonts/$file", assets)) } }
 }
@@ -403,7 +421,7 @@ private fun NumberRow(
             onValueChange = { onEdit(TextEdit.Number(number, number.min + Math.round((it - number.min) / number.step) * number.step)) },
             valueRange = number.min.toFloat()..number.max.toFloat(),
             steps = (number.max - number.min) / number.step - 1,
-            modifier = Modifier.weight(1f).semantics { contentDescription = sliderDescription },
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { contentDescription = sliderDescription },
         )
         IconButton(
             onClick = { onEdit(TextEdit.Step(number, up = true)) },

@@ -491,8 +491,6 @@
     <string name="settings_text_reader">Leitor de texto</string>
     <string name="settings_image_reader">Leitor de imagens</string>
     <string name="reader_theme_automatic">Automático</string>
-    <string name="settings_text_reader_summary">%1$s · %2$d · tema %3$s</string>
-    <string name="settings_image_reader_summary">Modo: %1$s</string>
     <string name="settings_reading_summary">%1$s · %2$d · tema %3$s · Modo de imagem: %4$s</string>
     <string name="settings_reading_preview_sample">Uma noite destas, vindo da cidade para o Engenho Novo, encontrei no trem da Central um rapaz aqui do bairro, que eu conheço de vista e de chapéu.</string>
     <string name="settings_reading_preview_sample_second">Cumprimentou-me, sentou-se ao pé de mim, falou da lua e dos ministros, e acabou recitando-me versos.</string>

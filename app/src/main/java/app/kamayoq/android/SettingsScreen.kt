@@ -115,8 +115,6 @@ internal fun SettingsScreen(
     textLook: TextLookChoices = TextLookChoices.NONE,
     imageMode: ImageModeChoice = ImageModeChoice.AUTOMATIC,
     onOpenReadingSettings: () -> Unit = {},
-    onOpenTextSettings: () -> Unit = {},
-    onOpenImageSettings: () -> Unit = {},
 ) {
     disconnectSummary?.let { summary ->
         KavitaDisconnectDialog(
@@ -253,32 +251,43 @@ internal fun SettingsScreen(
             color = MaterialTheme.colorScheme.outlineVariant,
             modifier = Modifier.padding(top = 12.dp),
         )
-        Group(R.string.settings_reading) {
-            val effectiveText = TextSettings(textLook, own = null).effective()
-            val textSummary = stringResource(
-                R.string.settings_text_reader_summary,
-                readingFontFullName(effectiveText.font),
-                effectiveText.size,
-                pageThemeSummaryName(effectiveText.theme),
-            )
-            val imageSummary = stringResource(
-                R.string.settings_image_reader_summary,
-                imageMode.name(),
-            )
-            ReadingSettingsRow(
-                title = stringResource(R.string.settings_text_reader),
-                summary = textSummary,
-                onClick = onOpenTextSettings,
-            )
-            ReadingSettingsRow(
-                title = stringResource(R.string.settings_image_reader),
-                summary = imageSummary,
-                onClick = onOpenImageSettings,
+        val effectiveText = TextSettings(textLook, own = null).effective()
+        val readingSummary = stringResource(
+            R.string.settings_reading_summary,
+            readingFontFullName(effectiveText.font),
+            effectiveText.size,
+            pageThemeSummaryName(effectiveText.theme),
+            imageMode.name(),
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable(role = Role.Button, onClick = onOpenReadingSettings)
+                .padding(vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    stringResource(R.string.settings_reading),
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                Text(
+                    readingSummary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Icon(
+                KamayoqIcons.chevron,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
             )
         }
         HorizontalDivider(
             color = MaterialTheme.colorScheme.outlineVariant,
-            modifier = Modifier.padding(top = 12.dp),
         )
         Row(
             modifier = Modifier
@@ -517,35 +526,7 @@ private fun Group(@StringRes title: Int, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun ReadingSettingsRow(title: String, summary: String, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(
-                summary,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Icon(
-            KamayoqIcons.chevron,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
-        )
-    }
-}
-
-@Composable
-private fun pageThemeSummaryName(theme: PageTheme): String = stringResource(
+internal fun pageThemeSummaryName(theme: PageTheme): String = stringResource(
     when (theme) {
         PageTheme.AUTO -> R.string.reader_theme_automatic
         PageTheme.DARK -> R.string.reader_theme_dark

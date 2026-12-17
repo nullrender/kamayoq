@@ -84,7 +84,6 @@ internal fun ImageModeQuickContent(settings: ImageModeSettings, onChoose: (Image
 internal fun ImageSettingsSheet(
     settings: ImageModeSettings,
     onSettings: (ImageModeSettings) -> Unit,
-    generalOnly: Boolean = false,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(
@@ -92,19 +91,17 @@ internal fun ImageSettingsSheet(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         dragHandle = { SheetHandle() },
     ) {
-        ImageSettingsContent(settings, generalOnly, onSettings)
+        ImageSettingsContent(settings, onSettings)
     }
 }
 
 @Composable
 internal fun ImageSettingsContent(
     settings: ImageModeSettings,
-    generalOnly: Boolean = false,
     onSettings: (ImageModeSettings) -> Unit,
 ) {
     // This work first, as on the board: the quick sheet and this one agree on what a touch changes.
-    var savedScope by rememberSaveable { mutableStateOf(ImageScope.THIS_WORK) }
-    val scope = if (generalOnly) ImageScope.ALL_IMAGE_WORKS else savedScope
+    var scope by rememberSaveable { mutableStateOf(ImageScope.THIS_WORK) }
     val chosen = settings.chosen(scope)
     Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -112,21 +109,15 @@ internal fun ImageSettingsContent(
             TextButton(onClick = { onSettings(settings.restore(scope)) }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(
                     stringResource(
-                        when {
-                            generalOnly -> R.string.reader_restore_general_defaults
-                            scope == ImageScope.THIS_WORK -> R.string.reader_image_restore_work
-                            else -> R.string.reader_image_restore_all
-                        },
+                        if (scope == ImageScope.THIS_WORK) R.string.reader_image_restore_work else R.string.reader_image_restore_all,
                     ),
                 )
             }
         }
-        if (!generalOnly) {
-            Label(stringResource(R.string.reader_scope))
-            Choices {
-                Choice(scope == ImageScope.THIS_WORK, stringResource(R.string.reader_scope_work), Modifier.weight(1f)) { savedScope = ImageScope.THIS_WORK }
-                Choice(scope == ImageScope.ALL_IMAGE_WORKS, stringResource(R.string.reader_image_scope_all), Modifier.weight(1f)) { savedScope = ImageScope.ALL_IMAGE_WORKS }
-            }
+        Label(stringResource(R.string.reader_scope))
+        Choices {
+            Choice(scope == ImageScope.THIS_WORK, stringResource(R.string.reader_scope_work), Modifier.weight(1f)) { scope = ImageScope.THIS_WORK }
+            Choice(scope == ImageScope.ALL_IMAGE_WORKS, stringResource(R.string.reader_image_scope_all), Modifier.weight(1f)) { scope = ImageScope.ALL_IMAGE_WORKS }
         }
         Note(
             stringResource(
@@ -137,12 +128,21 @@ internal fun ImageSettingsContent(
                 },
             ),
         )
-        Label(stringResource(R.string.reader_mode))
-        Column(modifier = Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            ImageModeChoice.entries.forEach { choice ->
-                // What Automatic detected shows in the quick sheet only, where the choice is made.
-                Choice(choice == chosen, choice.name(), Modifier.fillMaxWidth()) { onSettings(settings.choose(scope, choice)) }
-            }
+        ImageModeChoices(chosen = chosen) { onSettings(settings.choose(scope, it)) }
+    }
+}
+
+/** Image reading mode choices shared by the reader's sheet and Settings › Reading. */
+@Composable
+internal fun ImageModeChoices(
+    chosen: ImageModeChoice,
+    onChoose: (ImageModeChoice) -> Unit,
+) {
+    Label(stringResource(R.string.reader_mode))
+    Column(modifier = Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        ImageModeChoice.entries.forEach { choice ->
+            // What Automatic detected shows in the quick sheet only, where the choice is made.
+            Choice(choice == chosen, choice.name(), Modifier.fillMaxWidth()) { onChoose(choice) }
         }
     }
 }
