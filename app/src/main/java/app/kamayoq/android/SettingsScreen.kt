@@ -43,6 +43,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.kamayoq.core.downloads.DownloadPolicy
+import app.kamayoq.core.reader.ImageModeChoice
+import app.kamayoq.core.reader.TextLookChoices
 import app.kamayoq.data.BackupResult
 import app.kamayoq.data.HomeContent
 import app.kamayoq.data.LocalFolderSummary
@@ -108,6 +110,10 @@ internal fun SettingsScreen(
     onDeleteProgressOnStopFolderChange: (Boolean) -> Unit = {},
     onConfirmStopWatchingFolder: () -> Unit = {},
     onDismissStopWatchingFolder: () -> Unit = {},
+    textLook: TextLookChoices = TextLookChoices.NONE,
+    imageMode: ImageModeChoice = ImageModeChoice.AUTOMATIC,
+    onOpenTextSettings: () -> Unit = {},
+    onOpenImageSettings: () -> Unit = {},
 ) {
     disconnectSummary?.let { summary ->
         KavitaDisconnectDialog(

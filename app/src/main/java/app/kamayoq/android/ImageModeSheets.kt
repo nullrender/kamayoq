@@ -81,18 +81,27 @@ internal fun ImageModeQuickContent(settings: ImageModeSettings, onChoose: (Image
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ImageSettingsSheet(settings: ImageModeSettings, onSettings: (ImageModeSettings) -> Unit, onDismiss: () -> Unit) {
+internal fun ImageSettingsSheet(
+    settings: ImageModeSettings,
+    onSettings: (ImageModeSettings) -> Unit,
+    generalOnly: Boolean = false,
+    onDismiss: () -> Unit,
+) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         dragHandle = { SheetHandle() },
     ) {
-        ImageSettingsContent(settings, onSettings)
+        ImageSettingsContent(settings, generalOnly, onSettings)
     }
 }
 
 @Composable
-internal fun ImageSettingsContent(settings: ImageModeSettings, onSettings: (ImageModeSettings) -> Unit) {
+internal fun ImageSettingsContent(
+    settings: ImageModeSettings,
+    generalOnly: Boolean = false,
+    onSettings: (ImageModeSettings) -> Unit,
+) {
     // This work first, as on the board: the quick sheet and this one agree on what a touch changes.
     var scope by rememberSaveable { mutableStateOf(ImageScope.THIS_WORK) }
     val chosen = settings.chosen(scope)

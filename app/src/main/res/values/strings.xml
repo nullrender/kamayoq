@@ -565,4 +565,16 @@
     <string name="folder_stop_watching_cancel">Cancel</string>
     <string name="folder_stopped_watching_kept">Stopped watching the folder. Your progress stayed saved and no file was deleted.</string>
     <string name="folder_stopped_watching_deleted">Stopped watching the folder. Its progress was deleted from Kamayoq and no file was deleted.</string>
+    <!-- Reading defaults in Settings (slice 7, item 4): opens each reader's panel for all works. -->
+    <string name="settings_reading">Reading</string>
+    <string name="settings_text_reader">Text reader</string>
+    <string name="settings_image_reader">Image reader</string>
+    <string name="reader_theme_automatic">Automatic</string>
+    <!-- %1$s is the font name, %2$d the text size, %3$s the page theme name. -->
+    <string name="settings_text_reader_summary">%1$s · %2$d · %3$s theme</string>
+    <!-- %1$s is the general image reading mode (Automatic, Strip, Pages → or Pages ←). -->
+    <string name="settings_image_reader_summary">Mode: %1$s</string>
+    <string name="reader_note_general_only">Applies to every text work without settings of its own.</string>
+    <string name="reader_restore_general_defaults">Restore general defaults</string>
+    <string name="reader_restored_general_only">General defaults restored: font, text, theme and footer. Works with their own settings keep them.</string>
 </resources>

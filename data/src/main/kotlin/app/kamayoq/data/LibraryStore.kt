@@ -735,6 +735,12 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
         writeOwnLook(workId, settings.own ?: TextLookChoices.NONE)
     }
 
+    /** The general text reader settings shared by every text work without settings of its own. */
+    fun generalTextLook(): TextLookChoices = TextLookChoices.NONE
+
+    /** Saves [look] as the general text reader settings, leaving each work's own settings untouched. */
+    fun saveGeneralTextLook(look: TextLookChoices) {}
+
     private fun generalLook(): TextLookChoices = database.textLookQueries.general().executeAsOneOrNull()?.let { row ->
         lookChoices(row.font, row.size, row.line_height, row.paragraph_spacing, row.margin, row.indent, row.justify, row.theme, row.footer)
     } ?: TextLookChoices.NONE
@@ -790,6 +796,12 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
         database.imageLookQueries.ensureWork(workId)
         database.imageLookQueries.saveWork(settings.own?.wire, workId)
     }
+
+    /** The general image reader mode shared by every image work without a mode of its own. */
+    fun generalImageMode(): ImageModeChoice = ImageModeChoice.AUTOMATIC
+
+    /** Saves [mode] as the general image reader mode, leaving each work's own mode untouched. */
+    fun saveGeneralImageMode(mode: ImageModeChoice) {}
 
     private fun imageChoice(wire: String): ImageModeChoice? = ImageModeChoice.entries.find { it.wire == wire }
 

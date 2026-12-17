@@ -73,13 +73,14 @@ import java.text.NumberFormat
 internal fun TextSettingsPanel(
     settings: TextSettings,
     onSettings: (TextSettings) -> Unit,
-    type: WorkType,
-    flow: ReaderFlow,
-    onFlow: (ReaderFlow) -> Unit,
-    touchExploration: Boolean,
-    hyphenates: Boolean,
+    type: WorkType = WorkType.BOOKS,
+    flow: ReaderFlow = ReaderFlow.PAGES,
+    onFlow: (ReaderFlow) -> Unit = {},
+    touchExploration: Boolean = false,
+    hyphenates: Boolean = true,
     systemDark: Boolean,
     onDismiss: () -> Unit,
+    generalOnly: Boolean = false,
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -87,7 +88,7 @@ internal fun TextSettingsPanel(
         dragHandle = { SheetHandle() },
         scrimColor = Color.Transparent,
     ) {
-        TextSettingsContent(settings, onSettings, type, flow, onFlow, touchExploration, hyphenates, systemDark)
+        TextSettingsContent(settings, onSettings, type, flow, onFlow, touchExploration, hyphenates, systemDark, generalOnly)
     }
 }
 
@@ -96,12 +97,13 @@ internal fun TextSettingsPanel(
 internal fun TextSettingsContent(
     settings: TextSettings,
     onSettings: (TextSettings) -> Unit,
-    type: WorkType,
-    flow: ReaderFlow,
-    onFlow: (ReaderFlow) -> Unit,
-    touchExploration: Boolean,
-    hyphenates: Boolean,
+    type: WorkType = WorkType.BOOKS,
+    flow: ReaderFlow = ReaderFlow.PAGES,
+    onFlow: (ReaderFlow) -> Unit = {},
+    touchExploration: Boolean = false,
+    hyphenates: Boolean = true,
     systemDark: Boolean,
+    generalOnly: Boolean = false,
 ) {
     // "All" first, as the design's default: a change made without looking at the selector reaches every text work.
     var scope by rememberSaveable { mutableStateOf(TextScope.ALL_TEXT_WORKS) }
