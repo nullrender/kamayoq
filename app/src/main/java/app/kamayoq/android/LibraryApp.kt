@@ -639,9 +639,7 @@ fun LibraryApp(
         }
         val loaded = withContext(Dispatchers.IO) {
             val here = store.resumeChapter(id)?.takeIf { it.present } ?: return@withContext null
-            val crossing = store.alternatives(id)
-                .firstOrNull { it.reason == LibraryStore.CONFLICT && it.chapterId != here.id }
-                ?: return@withContext null
+            val crossing = store.openConflicts()[id] ?: return@withContext null
             val chapters = store.chapters(id)
             LoadedCrossChapterConflict(
                 workId = id,

@@ -137,6 +137,7 @@ internal fun WorkScreen(
     var chapters by remember(workId) { mutableStateOf<List<ChapterRow>>(emptyList()) }
     var resume by remember(workId) { mutableStateOf<StoredChapter?>(null) }
     var others by remember(workId) { mutableStateOf<List<StoredAlternative>>(emptyList()) }
+    var openCrossing by remember(workId) { mutableStateOf<StoredAlternative?>(null) }
     var othersLoaded by remember(workId) { mutableStateOf(false) }
     var usedOther by remember(workId) { mutableStateOf(0) }
     // The questions of files that changed edition; answering one loads the work again.
@@ -317,7 +318,11 @@ internal fun WorkScreen(
         work = loaded.first
         chapters = loaded.second
         resume = loaded.third
-        others = withContext(Dispatchers.IO) { store.alternatives(workId) }
+        val (loadedOthers, loadedCrossing) = withContext(Dispatchers.IO) {
+            store.alternatives(workId) to store.openConflicts()[workId]
+        }
+        others = loadedOthers
+        openCrossing = loadedCrossing
         othersLoaded = true
         offers = withContext(Dispatchers.IO) { store.editionOffers(workId) }
         details = withContext(Dispatchers.IO) { store.details(workId) }
@@ -361,7 +366,7 @@ internal fun WorkScreen(
         val fromKavita = work?.origin == LibraryStore.KAVITA && kavitaSync != null
         val canDownload = fromKavita && workConnected
         // The two sides went to different chapters: where to reopen is the person's (contract, case 5).
-        val crossing = others.firstOrNull { it.reason == LibraryStore.CONFLICT && resume != null && it.chapterId != resume?.id }
+        val crossing = openCrossing
         val here = resume
         LaunchedEffect(othersLoaded, crossing, choosingConflict) {
             // Only clear after alternatives are loaded so screen rotation keeps an open sheet.
@@ -573,7 +578,7 @@ internal fun WorkScreen(
                     }
                 }
             }
-            items(others.filter { it !== crossing }) { other ->
+            items(others.filter { it != crossing }) { other ->
                 val place = if (other.page >= other.total) stringResource(R.string.position_end)
                 else stringResource(R.string.position_page, other.page + 1, other.total)
                 ListItem(

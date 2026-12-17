@@ -68,12 +68,12 @@ fun LibraryStore.home(): HomeContent = atOneMoment {
     val lastMarked = works.associate { work -> work.id to chapters.getValue(work.id).mapNotNull { progress.getValue(it.id).readMark?.at }.maxOrNull() }
     val readings = works.associate { work -> work.id to chapters.getValue(work.id).map { ChapterReading(it.id, progress.getValue(it.id)) } }
     val resumes = works.associate { it.id to resumeChapter(it.id)?.takeIf { chapter -> chapter.present } }
-    val conflicts = conflictChapters()
+    val conflicts = openConflicts()
     val disputed = buildMap {
         for (work in works) {
             val resume = resumes[work.id] ?: continue
-            val remote = conflicts[work.id]?.firstOrNull { it != resume.id } ?: continue
-            put(work.id, setOf(resume.id, remote))
+            val remote = conflicts[work.id] ?: continue
+            put(work.id, setOf(resume.id, remote.chapterId))
         }
     }
     val continueReading = Home.continueReading(

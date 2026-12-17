@@ -36,13 +36,30 @@ JOIN chapter ON chapter.id = alternative_position.chapter_id
 WHERE work_version.work_id = ? AND chapter.replaced_by IS NULL AND chapter.present = 1
 ORDER BY alternative_position.reason;
 
--- Open conflict alternatives across all works so HomeContent loads them in one query.
+-- Open cross-chapter conflicts across all works: a settled conflict keeps the rejected side under
+-- CONFLICT, which is never the chapter's current position in chapter_progress, whereas an open
+-- one holds Kavita's adopted position while resume points to another chapter.
 conflicts:
-SELECT work_version.work_id, alternative_position.chapter_id
+SELECT work_version.work_id, alternative_position.reason, alternative_position.chapter_id,
+    alternative_position.page, alternative_position.total, alternative_position.at,
+    alternative_position.device, chapter.name
 FROM alternative_position
 JOIN work_version ON work_version.id = alternative_position.version_id
 JOIN chapter ON chapter.id = alternative_position.chapter_id
-WHERE alternative_position.reason = 'CONFLICT' AND chapter.replaced_by IS NULL AND chapter.present = 1;
+JOIN work_resume ON work_resume.version_id = alternative_position.version_id
+JOIN chapter AS resume_chapter ON resume_chapter.id = work_resume.chapter_id
+JOIN chapter_progress ON chapter_progress.chapter_id = alternative_position.chapter_id
+WHERE alternative_position.reason = 'CONFLICT'
+    AND alternative_position.device = 'kavita'
+    AND alternative_position.chapter_id <> work_resume.chapter_id
+    AND work_version.present = 1
+    AND chapter.replaced_by IS NULL AND chapter.present = 1
+    AND resume_chapter.replaced_by IS NULL AND resume_chapter.present = 1
+    AND chapter_progress.position_page = alternative_position.page
+    AND chapter_progress.position_total = alternative_position.total
+    AND chapter_progress.position_at = alternative_position.at
+    AND chapter_progress.position_device = alternative_position.device
+    AND chapter_progress.position_cfi IS NULL;
 
 deleteOrigin:
 DELETE FROM alternative_position

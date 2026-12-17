@@ -416,10 +416,17 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
             StoredAlternative(it.reason, it.chapter_id, it.name, it.page.toInt(), it.total.toInt(), Instant.ofEpochMilli(it.at), it.device)
         }
 
-    /** Present chapters held aside as open conflicts, grouped by work, so Home reads them in one query. */
-    internal fun conflictChapters(): Map<String, List<String>> =
-        database.alternativePositionQueries.conflicts().executeAsList()
-            .groupBy({ it.work_id }, { it.chapter_id })
+    /**
+     * Open cross-chapter conflicts by work id, in one query. A settled conflict keeps the rejected
+     * side under [CONFLICT], which is never the chapter's current position in `chapter_progress`.
+     */
+    fun openConflicts(): Map<String, StoredAlternative> =
+        database.alternativePositionQueries.conflicts().executeAsList().associate {
+            it.work_id to StoredAlternative(
+                it.reason, it.chapter_id, it.name, it.page.toInt(), it.total.toInt(),
+                Instant.ofEpochMilli(it.at), it.device,
+            )
+        }
 
     /**
      * The position kept aside becomes the chapter's again, and the work reopens there; sending it
