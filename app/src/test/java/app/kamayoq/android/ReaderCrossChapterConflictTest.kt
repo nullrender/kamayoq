@@ -45,11 +45,14 @@ import java.io.IOException
 import java.time.Instant
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import javax.crypto.KeyGenerator
 import kotlin.concurrent.thread
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -91,6 +94,99 @@ class ReaderCrossChapterConflictTest {
 
     private fun waitUntilGone(label: String, timeoutMs: Long = 10_000) =
         compose.waitUntil(timeoutMs) { compose.onAllNodes(hasText(label)).fetchSemanticsNodes().isEmpty() }
+
+    private inner class SaveGate(
+        private val held: CountDownLatch,
+        private val release: CountDownLatch,
+        private val timedOut: AtomicBoolean,
+        private val failure: AtomicReference<Throwable?>,
+        private val holder: Thread,
+        private val holdTimeoutMs: Long,
+    ) {
+        fun awaitHeld(timeoutMs: Long = 5_000) {
+            try {
+                compose.waitUntil(timeoutMs) { held.count == 0L || failure.get() != null }
+            } catch (e: Throwable) {
+                throw AssertionError("Timed out after ${timeoutMs}ms waiting to hold OpeningTurns save gate", e)
+            }
+            failure.get()?.let { throw AssertionError("Save gate failed while acquiring OpeningTurns", it) }
+            assertTrue("Save gate was not held within ${timeoutMs}ms", held.count == 0L)
+        }
+
+        fun releaseAndJoin(timeoutMs: Long = 5_000) {
+            release.countDown()
+            holder.join(timeoutMs)
+            assertFalse("Timed out after ${timeoutMs}ms waiting for save gate thread to finish", holder.isAlive)
+            failure.get()?.let { throw AssertionError("Save gate failed while holding OpeningTurns", it) }
+            assertFalse("Save gate expired after ${holdTimeoutMs}ms before the test released it", timedOut.get())
+        }
+
+        fun closeQuietly(timeoutMs: Long = 5_000) {
+            release.countDown()
+            if (held.count > 0L) holder.interrupt()
+            holder.join(timeoutMs)
+            if (holder.isAlive) holder.interrupt()
+        }
+    }
+
+    private fun holdSaveGate(turns: OpeningTurns, holdTimeoutMs: Long = 10_000): SaveGate {
+        val held = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val timedOut = AtomicBoolean(false)
+        val failure = AtomicReference<Throwable?>(null)
+        val holder = thread(isDaemon = true, name = "save-gate-holder") {
+            try {
+                runBlocking {
+                    withTimeout(holdTimeoutMs + 5_000) {
+                        turns.afterSaves {
+                            held.countDown()
+                            if (!release.await(holdTimeoutMs, TimeUnit.MILLISECONDS)) {
+                                timedOut.set(true)
+                            }
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
+                failure.set(t)
+            }
+        }
+        return SaveGate(held, release, timedOut, failure, holder, holdTimeoutMs)
+    }
+
+    // Runs waitForSaves() off the main thread while pumping Compose so any OpeningTurns.open()
+    // coroutine on Dispatchers.Main can resume and release the mutex instead of deadlocking.
+    private fun waitForSaves(turns: OpeningTurns, timeoutMs: Long = 5_000) {
+        val finished = AtomicBoolean(false)
+        val failure = AtomicReference<Throwable?>(null)
+        val waiter = thread(isDaemon = true, name = "wait-for-saves") {
+            try {
+                runBlocking {
+                    withTimeout(timeoutMs) {
+                        turns.waitForSaves()
+                    }
+                }
+            } catch (t: Throwable) {
+                failure.set(t)
+            } finally {
+                finished.set(true)
+            }
+        }
+        try {
+            try {
+                compose.waitUntil(timeoutMs) { finished.get() }
+            } catch (e: Throwable) {
+                waiter.interrupt()
+                throw AssertionError("Timed out after ${timeoutMs}ms waiting for OpeningTurns.waitForSaves()", e)
+            }
+            waiter.join(1_000)
+            assertFalse("Timed out waiting for OpeningTurns.waitForSaves() thread to stop", waiter.isAlive)
+            failure.get()?.let { cause ->
+                throw AssertionError("OpeningTurns.waitForSaves() did not finish within ${timeoutMs}ms", cause)
+            }
+        } finally {
+            if (waiter.isAlive) waiter.interrupt()
+        }
+    }
 
     private fun ensureReaderControlsShown() {
         val label = text(R.string.reader_show_controls)
@@ -283,7 +379,7 @@ class ReaderCrossChapterConflictTest {
     }
 
     @Test
-    fun `dado um conflito entre capítulos, quando avanço pela barra do leitor ao capítulo deste aparelho, então abre a folha antes e Decidir depois mantém o leitor onde estava`() {
+    fun `dado conflito entre capítulos, quando avanço pela barra ao capítulo local, então abre a folha e Decidir depois mantém o leitor`() {
         val setup = setupReadableCrossChapterConflict("reader-bar-next-here")
         openChapterFromWork("Cap. 2", totalPages = 24)
         ensureReaderControlsShown()
@@ -307,7 +403,7 @@ class ReaderCrossChapterConflictTest {
     }
 
     @Test
-    fun `dado um conflito entre capítulos, quando avanço pela barra do leitor ao capítulo do Kavita e escolho No Kavita, então abre o capítulo do Kavita com Desfazer`() {
+    fun `dado conflito entre capítulos, quando avanço pela barra ao do Kavita e escolho No Kavita, então abre o capítulo do Kavita com Desfazer`() {
         val setup = setupReadableCrossChapterConflict("reader-bar-next-remote")
         openChapterFromWork("Cap. 1429", totalPages = 28)
         ensureReaderControlsShown()
@@ -343,7 +439,7 @@ class ReaderCrossChapterConflictTest {
     }
 
     @Test
-    fun `dado um conflito entre capítulos, quando volto pela barra do leitor ao capítulo deste aparelho, então abre a folha antes e Decidir depois mantém o leitor onde estava`() {
+    fun `dado conflito entre capítulos, quando volto pela barra ao capítulo local, então abre a folha e Decidir depois mantém o leitor`() {
         val setup = setupReadableCrossChapterConflict("reader-bar-prev-here")
         openChapterFromWork("Cap. 4", totalPages = 26)
         ensureReaderControlsShown()
@@ -367,7 +463,7 @@ class ReaderCrossChapterConflictTest {
     }
 
     @Test
-    fun `dado um conflito entre capítulos, quando volto pela barra do leitor ao capítulo do Kavita e escolho Neste aparelho, então abre o capítulo deste aparelho com Desfazer`() {
+    fun `dado conflito entre capítulos, quando volto pela barra ao do Kavita e escolho Neste aparelho, então abre o capítulo local com Desfazer`() {
         val setup = setupReadableCrossChapterConflict("reader-bar-prev-remote")
         openChapterFromWork("Cap. 1431", totalPages = 32)
         ensureReaderControlsShown()
@@ -408,7 +504,7 @@ class ReaderCrossChapterConflictTest {
     }
 
     @Test
-    fun `dado um conflito entre capítulos, quando avanço pelo bloco de fim de capítulo ao capítulo do Kavita, então abre a folha antes, Decidir depois mantém o fim do capítulo e escolher No Kavita abre o capítulo do Kavita com Desfazer`() {
+    fun `dado conflito entre capítulos, quando avanço pelo fim de capítulo ao do Kavita, então Decidir depois mantém e No Kavita abre com Desfazer`() {
         val setup = setupReadableCrossChapterConflict("reader-end-block-remote")
         openChapterFromWork("Cap. 1429", totalPages = 28)
 
@@ -482,7 +578,7 @@ class ReaderCrossChapterConflictTest {
     }
 
     @Test
-    fun `dado um conflito entre capítulos, quando toco num capítulo em disputa na lista de capítulos do leitor, então abre a folha antes, Decidir depois mantém o leitor onde estava e escolher abre o capítulo escolhido com Desfazer`() {
+    fun `dado conflito entre capítulos, quando toco em capítulo em disputa na lista do leitor, então Decidir depois mantém e escolher abre com Desfazer`() {
         val setup = setupReadableCrossChapterConflict("reader-chapters-sheet")
         openChapterFromWork("Cap. 1", totalPages = 22)
 
@@ -530,7 +626,7 @@ class ReaderCrossChapterConflictTest {
     }
 
     @Test
-    fun `dado um conflito entre capítulos, quando mudo pelo leitor para um terceiro capítulo fora da disputa, então abre direto sem perguntar e o conflito continua aberto`() {
+    fun `dado conflito entre capítulos, quando mudo no leitor para capítulo fora da disputa, então abre direto e o conflito continua aberto`() {
         val setup = setupReadableCrossChapterConflict("reader-third-chapter")
         openChapterFromWork("Cap. 1", totalPages = 22)
 
@@ -577,7 +673,7 @@ class ReaderCrossChapterConflictTest {
     }
 
     @Test
-    fun `dado um conflito entre capítulos aberto pelo leitor, quando escolho No Kavita e toco em Desfazer, então o leitor volta ao capítulo e à página de onde saiu com o conflito intacto`() {
+    fun `dado conflito no leitor, quando escolho No Kavita e toco em Desfazer, então volta ao capítulo e página de onde saiu com conflito intacto`() {
         val setup = setupReadableCrossChapterConflict("reader-undo-remote-returns")
         openChapterFromWork("Cap. 1429", totalPages = 28)
         compose.onNode(hasScrollToIndexAction()).performScrollToIndex(10)
@@ -614,7 +710,7 @@ class ReaderCrossChapterConflictTest {
     }
 
     @Test
-    fun `dado um conflito entre capítulos aberto pelo leitor, quando escolho Neste aparelho sendo ele o capítulo já aberto e toco em Desfazer, então o leitor continua no mesmo capítulo e página com o conflito intacto`() {
+    fun `dado conflito no leitor, quando escolho Neste aparelho sendo o capítulo aberto e Desfazer, então mantém capítulo e página com conflito intacto`() {
         val setup = setupReadableCrossChapterConflict("reader-undo-here-same-chapter")
         openChapterFromWork("Cap. 1429", totalPages = 28)
         compose.onNode(hasScrollToIndexAction()).performScrollToIndex(10)
@@ -654,7 +750,7 @@ class ReaderCrossChapterConflictTest {
     }
 
     @Test
-    fun `dado um conflito entre capítulos aberto pelo leitor, quando escolho Neste aparelho sendo ele outro capítulo e toco em Desfazer, então o leitor volta ao capítulo e à página de onde saiu com o conflito intacto`() {
+    fun `dado conflito no leitor, quando escolho Neste aparelho sendo outro capítulo e Desfazer, então volta ao capítulo e página com conflito intacto`() {
         val setup = setupReadableCrossChapterConflict("reader-undo-here-other-chapter")
         openChapterFromWork("Cap. 1431", totalPages = 32)
         ensureReaderControlsShown()
@@ -685,7 +781,7 @@ class ReaderCrossChapterConflictTest {
     }
 
     @Test
-    fun `dado um conflito entre capítulos aberto pelo leitor, quando aperto Voltar logo depois de confirmar enquanto a gravação espera, então ou aparece o aviso com Desfazer ou nada fica gravado`() {
+    fun `dado conflito no leitor, quando aperto Voltar após confirmar enquanto grava, então mostra aviso com Desfazer ou nada fica gravado`() {
         val setup = setupReadableCrossChapterConflict("reader-confirm-then-back")
         openChapterFromWork("Cap. 1429", totalPages = 28)
         ensureReaderControlsShown()
@@ -694,18 +790,9 @@ class ReaderCrossChapterConflictTest {
         compose.onNodeWithContentDescription(text(R.string.reader_next_chapter)).performClick()
         waitFor(text(R.string.conflict_title), timeoutMs = 5_000)
 
-        val saveGateHeld = CountDownLatch(1)
-        val releaseSaveGate = CountDownLatch(1)
-        val holder = thread {
-            runBlocking {
-                setup.opening.turns.afterSaves {
-                    saveGateHeld.countDown()
-                    releaseSaveGate.await(10, TimeUnit.SECONDS)
-                }
-            }
-        }
+        val saveGate = holdSaveGate(setup.opening.turns)
         try {
-            assertTrue(saveGateHeld.await(5, TimeUnit.SECONDS))
+            saveGate.awaitHeld()
 
             tap(optionCard(R.string.conflict_side_kavita))
             compose.onNodeWithText(text(R.string.conflict_continue_here)).assertIsEnabled()
@@ -716,9 +803,8 @@ class ReaderCrossChapterConflictTest {
             pressBack()
             compose.waitForIdle()
 
-            releaseSaveGate.countDown()
-            holder.join(5_000)
-            runBlocking { setup.opening.turns.waitForSaves() }
+            saveGate.releaseAndJoin()
+            waitForSaves(setup.opening.turns)
 
             // Wait briefly for any uncancelled resolveCrossChapterConflict on IO so a silent write cannot slip past the check.
             val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1_500)
@@ -743,13 +829,12 @@ class ReaderCrossChapterConflictTest {
                 compose.onNode(hasText(text(R.string.undo)) and hasClickAction()).assertIsDisplayed()
             }
         } finally {
-            releaseSaveGate.countDown()
-            holder.join(5_000)
+            saveGate.closeQuietly()
         }
     }
 
     @Test
-    fun `dado um conflito entre capítulos aberto pelo leitor, quando aperto Voltar do Android com a folha aberta, então ela fecha como Decidir depois mantendo o leitor no mesmo capítulo e página com o conflito intacto`() {
+    fun `dado conflito no leitor, quando aperto Voltar com a folha aberta, então fecha como Decidir depois e mantém capítulo, página e conflito`() {
         val setup = setupReadableCrossChapterConflict("reader-conflict-sheet-back")
         openChapterFromWork("Cap. 1429", totalPages = 28)
         compose.onNode(hasScrollToIndexAction()).performScrollToIndex(10)
@@ -778,7 +863,7 @@ class ReaderCrossChapterConflictTest {
     }
 
     @Test
-    fun `dado um conflito entre capítulos aberto pelo leitor, quando toco em próximo capítulo logo depois de confirmar enquanto a gravação espera, então a escolha fica gravada com o aviso de Desfazer ou nada fica gravado e nenhum capítulo em disputa abre sem perguntar`() {
+    fun `dado conflito no leitor, quando toco em próximo capítulo após confirmar enquanto grava, então grava com Desfazer ou nada grava nem abre disputa`() {
         val setup = setupReadableCrossChapterConflict("reader-confirm-then-next")
         openChapterFromWork("Cap. 1429", totalPages = 28)
         ensureReaderControlsShown()
@@ -787,18 +872,9 @@ class ReaderCrossChapterConflictTest {
         compose.onNodeWithContentDescription(text(R.string.reader_next_chapter)).performClick()
         waitFor(text(R.string.conflict_title), timeoutMs = 5_000)
 
-        val saveGateHeld = CountDownLatch(1)
-        val releaseSaveGate = CountDownLatch(1)
-        val holder = thread {
-            runBlocking {
-                setup.opening.turns.afterSaves {
-                    saveGateHeld.countDown()
-                    releaseSaveGate.await(10, TimeUnit.SECONDS)
-                }
-            }
-        }
+        val saveGate = holdSaveGate(setup.opening.turns)
         try {
-            assertTrue(saveGateHeld.await(5, TimeUnit.SECONDS))
+            saveGate.awaitHeld()
 
             tap(optionCard(R.string.conflict_side_kavita))
             compose.onNodeWithText(text(R.string.conflict_continue_here)).assertIsEnabled()
@@ -811,9 +887,8 @@ class ReaderCrossChapterConflictTest {
             // The confirmation must wait in OpeningTurns rather than writing while saves are held.
             assertEquals(setup.remoteChapterId, app.store.openConflicts()[setup.workId]?.chapterId)
 
-            releaseSaveGate.countDown()
-            holder.join(5_000)
-            runBlocking { setup.opening.turns.waitForSaves() }
+            saveGate.releaseAndJoin()
+            waitForSaves(setup.opening.turns)
 
             // Wait briefly for any uncancelled write on IO so a silent change cannot slip past the check.
             val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1_500)
@@ -846,8 +921,7 @@ class ReaderCrossChapterConflictTest {
                 waitFor("Release That Witch · Cap. 1430", timeoutMs = 5_000)
             }
         } finally {
-            releaseSaveGate.countDown()
-            holder.join(5_000)
+            saveGate.closeQuietly()
         }
     }
 }
