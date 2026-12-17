@@ -369,14 +369,20 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
             StoredAlternative(it.reason, it.chapter_id, it.name, it.page.toInt(), it.total.toInt(), Instant.ofEpochMilli(it.at), it.device)
         }
 
-    /** The position kept aside becomes the chapter's again; sending it follows the usual way. */
+    /**
+     * The position kept aside becomes the chapter's again, and the work reopens there; sending it
+     * follows the usual way. Leaves the reading state untouched, as [adoptRemote] does: setting
+     * Completed from reading coming from Kavita waits for state sync.
+     */
     fun useAlternative(workId: String, alternative: StoredAlternative) = database.transaction {
         val position = StripPosition(alternative.page, alternative.total, alternative.at, alternative.device)
         val current = progress(alternative.chapterId)
         // As adopting would: the end of a position from the server is a read chapter.
         val fromKavita = alternative.device == KavitaProgress.DEVICE && position.isAtEnd
         val mark = current.readMark ?: ReadMark(alternative.at, ReadMarkSource.KAVITA).takeIf { fromKavita }
-        saveProgress(alternative.chapterId, current.copy(readMark = mark, position = position))
+        writeProgress(alternative.chapterId, current.copy(readMark = mark, position = position))
+        val versionId = database.chapterQueries.versionOfChapter(alternative.chapterId).executeAsOne()
+        database.workResumeQueries.save(versionId, alternative.chapterId)
         forgetAlternative(alternative)
     }
 
