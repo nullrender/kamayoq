@@ -46,6 +46,9 @@ import java.io.File
 import java.io.IOException
 import java.time.Instant
 import java.time.ZoneId
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import javax.crypto.KeyGenerator
@@ -707,6 +710,175 @@ class ConflictSheetTest {
         compose.onNodeWithText(text(R.string.conflict_choose_position)).assertIsNotEnabled()
         compose.onNode(optionCard(R.string.conflict_side_here)).assertIsNotSelected()
         compose.onNode(optionCard(R.string.conflict_side_kavita)).assertIsNotSelected()
+    }
+
+    private fun setupGatedReaderComicConflict(
+        cacheName: String,
+        serveFile: Boolean,
+        downloadStarted: CountDownLatch,
+        releaseDownload: CountDownLatch,
+        secondProgressStarted: CountDownLatch,
+        releaseSecondProgress: CountDownLatch,
+        serverPage: AtomicInteger,
+        savedToKavita: AtomicInteger,
+    ): Pair<String, String> {
+        val secret = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val access = KavitaAccess(app, { _, _ -> KavitaConnection.Connected("0.9.1.4") }) { secret }
+        val progressCalls = AtomicInteger(0)
+        val client = object : KavitaClient() {
+            override fun progress(address: String, key: String, chapterId: Int): RemoteProgress {
+                if (progressCalls.incrementAndGet() == 2) {
+                    secondProgressStarted.countDown()
+                    releaseSecondProgress.await(10, TimeUnit.SECONDS)
+                }
+                return RemoteProgress(serverPage.get(), "2026-10-08T15:00:00")
+            }
+
+            override fun saveProgress(address: String, key: String, item: SyncItem, page: Int, marker: String?) {
+                serverPage.set(page)
+                savedToKavita.incrementAndGet()
+            }
+
+            override fun download(address: String, key: String, chapterId: String, target: File, stillWanted: () -> Boolean) {
+                downloadStarted.countDown()
+                releaseDownload.await(10, TimeUnit.SECONDS)
+                if (serveFile) writeCbz(target, pages = 40) else throw IOException("No network")
+            }
+        }
+        val sync = KavitaSync(app.store, access, File(app.cacheDir, cacheName), client)
+        sync.connect("https://a.example", "key-of-a-1234")
+        val server = checkNotNull(app.store.kavitaServer()).id
+        val chapter = ImportedChapter("91", "Cap. 1", UnitKind.CHAPTER, 1.0, ChapterFormat.ARCHIVE, "40|100", 40, "Cap. 1.cbz", 7)
+        app.store.importKavita(server, listOf(ImportedWork("12", "Obra dividida", WorkType.COMICS, null, 2, listOf(chapter))))
+        val work = app.store.works().single { it.title == "Obra dividida" }
+        val stored = app.store.chapters(work.id).single()
+        app.store.saveProgress(stored.id, ChapterProgress(null, StripPosition(3, 40, localAt, "phone-a"), 0))
+        val folder = FolderInMemory(app, emptyList()).apply { chosen = false }
+        val opening = ChapterOpening(app, folder, app.store, sync::chapterFile)
+        compose.setContent {
+            KamayoqTheme {
+                LibraryApp(app.store, folder, opening, app.backups, app.kavita, sync, "test-device", app.restores)
+            }
+        }
+        compose.goToLibrary(app)
+        waitFor("Obra dividida")
+        compose.onNodeWithText("Obra dividida").performClick()
+        waitFor("Cap. 1")
+        return work.id to stored.id
+    }
+
+    @Test
+    fun `dado uma reabertura pós-escolha que falha enquanto carrega, quando toco Desfazer antes da falha, então não pinta a falha nem envia ao Kavita e volta ao conflito`() {
+        val downloadStarted = CountDownLatch(1)
+        val releaseDownload = CountDownLatch(1)
+        val secondProgressStarted = CountDownLatch(1)
+        val releaseSecondProgress = CountDownLatch(1)
+        val serverPage = AtomicInteger(12)
+        val savedToKavita = AtomicInteger(0)
+        try {
+            val (workId, chapterId) = setupGatedReaderComicConflict(
+                cacheName = "conflict-undo-loading-failed",
+                serveFile = false,
+                downloadStarted = downloadStarted,
+                releaseDownload = releaseDownload,
+                secondProgressStarted = secondProgressStarted,
+                releaseSecondProgress = releaseSecondProgress,
+                serverPage = serverPage,
+                savedToKavita = savedToKavita,
+            )
+
+            compose.onNodeWithText("Cap. 1").performClick()
+            waitFor(text(R.string.conflict_title))
+
+            tap(optionCard(R.string.conflict_side_here))
+            tapText(text(R.string.conflict_continue_here))
+
+            compose.waitUntil(10_000) { downloadStarted.count == 0L }
+            val notice = text(R.string.conflict_kept_here, text(R.string.position_page, 4, 40))
+            waitFor(notice)
+
+            tapText(text(R.string.undo))
+            waitUntilGone(notice)
+            compose.waitForIdle()
+
+            releaseDownload.countDown()
+            compose.waitUntil(10_000) { secondProgressStarted.count == 0L }
+            compose.waitForIdle()
+
+            compose.onNodeWithText(text(R.string.reader_download_failed)).assertDoesNotExist()
+            compose.onNodeWithText(text(R.string.reader_opening)).assertIsDisplayed()
+            assertEquals(0, savedToKavita.get())
+
+            releaseSecondProgress.countDown()
+            waitFor(text(R.string.conflict_choose_position))
+            compose.onNodeWithText(text(R.string.conflict_choose_position)).assertIsNotEnabled()
+            compose.onNode(optionCard(R.string.conflict_side_here)).assertIsNotSelected()
+            compose.onNode(optionCard(R.string.conflict_side_kavita)).assertIsNotSelected()
+            assertEquals(0, savedToKavita.get())
+            assertEquals(12, serverPage.get())
+            assertEquals(3, app.store.progress(chapterId).position?.strip()?.page)
+            assertTrue(app.store.alternatives(workId).isEmpty())
+            assertNull(app.store.syncItem(chapterId)?.agreedPage)
+        } finally {
+            releaseDownload.countDown()
+            releaseSecondProgress.countDown()
+        }
+    }
+
+    @Test
+    fun `dado uma reabertura pós-escolha em andamento, quando toco Desfazer antes de abrir, então não abre na posição escolhida e volta ao conflito`() {
+        val downloadStarted = CountDownLatch(1)
+        val releaseDownload = CountDownLatch(1)
+        val secondProgressStarted = CountDownLatch(1)
+        val releaseSecondProgress = CountDownLatch(1)
+        val serverPage = AtomicInteger(12)
+        val savedToKavita = AtomicInteger(0)
+        try {
+            val (workId, chapterId) = setupGatedReaderComicConflict(
+                cacheName = "conflict-undo-loading-success",
+                serveFile = true,
+                downloadStarted = downloadStarted,
+                releaseDownload = releaseDownload,
+                secondProgressStarted = secondProgressStarted,
+                releaseSecondProgress = releaseSecondProgress,
+                serverPage = serverPage,
+                savedToKavita = savedToKavita,
+            )
+
+            compose.onNodeWithText("Cap. 1").performClick()
+            waitFor(text(R.string.conflict_title))
+
+            tap(optionCard(R.string.conflict_side_kavita))
+            tapText(text(R.string.conflict_continue_here))
+
+            compose.waitUntil(10_000) { downloadStarted.count == 0L }
+            val notice = text(R.string.conflict_used_kavita, text(R.string.position_page, 13, 40))
+            waitFor(notice)
+
+            tapText(text(R.string.undo))
+            waitUntilGone(notice)
+            compose.waitForIdle()
+
+            releaseDownload.countDown()
+            compose.waitUntil(10_000) { secondProgressStarted.count == 0L }
+            compose.waitForIdle()
+
+            compose.onAllNodes(hasScrollToIndexAction()).assertCountEquals(0)
+            compose.onNodeWithText(text(R.string.reader_download_failed)).assertDoesNotExist()
+            compose.onNodeWithText(text(R.string.reader_opening)).assertIsDisplayed()
+
+            releaseSecondProgress.countDown()
+            waitFor(text(R.string.conflict_choose_position))
+            compose.onNodeWithText(text(R.string.conflict_choose_position)).assertIsNotEnabled()
+            compose.onNode(optionCard(R.string.conflict_side_here)).assertIsNotSelected()
+            compose.onNode(optionCard(R.string.conflict_side_kavita)).assertIsNotSelected()
+            assertEquals(3, app.store.progress(chapterId).position?.strip()?.page)
+            assertTrue(app.store.alternatives(workId).isEmpty())
+            assertNull(app.store.syncItem(chapterId)?.agreedPage)
+        } finally {
+            releaseDownload.countDown()
+            releaseSecondProgress.countDown()
+        }
     }
 
     // WorkScreen: cross-chapter conflict (case 5), Decide later keeps conflict, Undo restores conflict.
