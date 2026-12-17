@@ -1153,8 +1153,10 @@ class ConflictSheetTest {
         pressBack()
 
         waitUntilGone("Release That Witch · Cap. 1")
-        waitFor(text(R.string.back), timeoutMs = 5_000)
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(text(R.string.conflict_where_to_continue)))
+        // The work's list appears only once the work is loaded, and its conflict only after the kept positions are.
+        compose.waitUntil(5_000) { compose.onAllNodes(hasScrollToIndexAction()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
+        waitFor(text(R.string.conflict_where_to_continue), timeoutMs = 5_000)
         compose.onNodeWithText(text(R.string.conflict_where_to_continue)).assertIsDisplayed()
         assertEquals(setup.hereChapterId, app.store.resumeChapter(setup.workId)?.id)
         assertTrue(app.store.alternatives(setup.workId).any { it.reason == LibraryStore.CONFLICT && it.chapterId == setup.remoteChapterId })
