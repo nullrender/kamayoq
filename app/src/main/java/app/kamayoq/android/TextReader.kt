@@ -17,10 +17,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -357,9 +360,28 @@ fun TextReader(
         }
     }
     if ((controlsShown || problem != null) && !hintShowing) {
-        TextReaderTopBar(title, progress, onBack, Modifier.align(Alignment.TopCenter).statusBarsPadding())
+        TextReaderTopBar(
+            title,
+            progress,
+            onBack,
+            Modifier
+                .align(Alignment.TopCenter)
+                .windowInsetsPadding(
+                    WindowInsets.statusBars
+                        .union(WindowInsets.displayCutout)
+                        .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
+                ),
+        )
     }
-    Column(modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) {
+    Column(
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .windowInsetsPadding(
+                WindowInsets.navigationBars
+                    .union(WindowInsets.displayCutout)
+                    .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+            ),
+    ) {
         // Above the bottom bar and the end block so Undo stays reachable whether controls show or not.
         notices?.let { SnackbarHost(it) }
         if (sectionFailure > 0 && problem == null && !hintShowing) {

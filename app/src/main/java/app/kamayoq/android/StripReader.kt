@@ -227,12 +227,21 @@ fun ImageReader(
             }
             if (showControls && !hintShowing) {
                 val placeText = place?.let { stringResource(R.string.reader_chapter_of, it.number, it.total) }
-                ImageReaderTopBar(title, placeText, mode, onBack, Modifier.align(Alignment.TopCenter).safeDrawingPadding())
+                // Each bar keeps only its own edge: with the system bars back, a bar padded on all four sides
+                // would carry the other edge's bar inside it, and the bottom one would measure taller.
+                ImageReaderTopBar(
+                    title,
+                    placeText,
+                    mode,
+                    onBack,
+                    Modifier.align(Alignment.TopCenter)
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)),
+                )
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .onSizeChanged { controlsHeight = it.height }
-                        .safeDrawingPadding(),
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)),
                 ) {
                     ImageReaderBottomBar(
                         page = shownPage,
@@ -430,7 +439,11 @@ fun ReaderMessage(text: String, onBack: () -> Unit, notices: SnackbarHostState? 
     }
 }
 
-/** Full screen, into the camera cutout, with the screen kept on, while a reader is shown (5.14). */
+/**
+ * Full screen, into the camera cutout, with the screen kept on, while a reader is shown (5.14).
+ * System bars follow [systemBarsShown] so they return with the controls without recreating the
+ * window effect on every toggle.
+ */
 @Composable
 internal fun ImmersiveScreen(systemBarsShown: Boolean) {
     val view = LocalView.current
@@ -439,7 +452,6 @@ internal fun ImmersiveScreen(systemBarsShown: Boolean) {
         val controller = WindowCompat.getInsetsController(window, view)
         val cutoutBefore = window.attributes.layoutInDisplayCutoutMode
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller.hide(WindowInsetsCompat.Type.systemBars())
         window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         }
@@ -448,6 +460,15 @@ internal fun ImmersiveScreen(systemBarsShown: Boolean) {
             view.keepScreenOn = false
             window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = cutoutBefore }
             controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+    LaunchedEffect(view, systemBarsShown) {
+        val window = (view.context as Activity).window
+        val controller = WindowCompat.getInsetsController(window, view)
+        if (systemBarsShown) {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
         }
     }
 }
