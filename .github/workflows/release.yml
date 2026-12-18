@@ -195,6 +195,14 @@ jobs:
             exit 1
           fi
           echo "Release certificate SHA-256: $sha256"
+          # The certificate published in the README: an APK signed by any other key never ships.
+          expected=3384bf53ac249f7dcd6829c44d3fe010a73254a5f3724c99307d9d4c57df1fbb
+          if [ "$sha256" != "$expected" ]; then
+            echo "The APK is signed by $sha256, not by the release certificate $expected." >&2
+            exit 1
+          fi
+          echo "RELEASE_CERT_SHA256=$sha256" >> "$GITHUB_ENV"
+          sha256sum "$apk" > "$apk.sha256"
 
       # Saved as an artifact for license review of the exact runtime classpath shipped in the APK.
       - name: Record release runtime dependencies
@@ -231,7 +239,13 @@ jobs:
             echo "Release $GITHUB_REF_NAME already exists; refusing to overwrite." >&2
             exit 1
           fi
-          gh release create "$GITHUB_REF_NAME" "kamayoq-${RELEASE_VERSION}.apk" \
+          # After the changelog's notes: how to install and keep updated, and how to check the APK.
+          notes="$RUNNER_TEMP/release-notes.md"
+          {
+            printf '\n> [!TIP]\n> Install `kamayoq-%s.apk`. GitHub does not update apps by itself: to get each new version, add this repository to [Obtainium](https://github.com/ImranR98/Obtainium).\n' "$RELEASE_VERSION"
+            printf '\n> [!NOTE]\n> Package `app.kamayoq.android`, signed by the certificate with SHA-256 `%s`. Check it with `apksigner verify --print-certs`, and the file with `sha256sum -c kamayoq-%s.apk.sha256`.\n' "$RELEASE_CERT_SHA256" "$RELEASE_VERSION"
+          } >> "$notes"
+          gh release create "$GITHUB_REF_NAME" "kamayoq-${RELEASE_VERSION}.apk" "kamayoq-${RELEASE_VERSION}.apk.sha256" \
             --verify-tag \
             --title "Kamayoq ${RELEASE_VERSION}" \
-            --notes-file "$RUNNER_TEMP/release-notes.md"
+            --notes-file "$notes"
