@@ -30,6 +30,22 @@ if (publishing && (debugKeystorePath.isNullOrEmpty() || debugStorePassword.isNul
     throw GradleException("Publishing without the debug signing secrets; refusing to sign with a throwaway key.")
 }
 
+// The release key lives only in the repository secrets and is decoded only by release.yml.
+// Local and verification builds without it leave the release build type unsigned; a release build
+// (KAMAYOQ_RELEASE=true) refuses to run if a secret or the keystore file is missing so a release
+// never ships unsigned or with another key.
+val releaseKeystorePath: String? = System.getenv("KAMAYOQ_RELEASE_KEYSTORE_PATH")
+val releasePassword: String? = System.getenv("KAMAYOQ_RELEASE_PASSWORD")
+val releasing = System.getenv("KAMAYOQ_RELEASE") == "true"
+if (releasing) {
+    if (releaseKeystorePath.isNullOrEmpty() || releasePassword.isNullOrEmpty()) {
+        throw GradleException("Releasing without the release signing secrets; refusing to build an unsigned APK.")
+    }
+    if (!file(releaseKeystorePath).isFile) {
+        throw GradleException("Release keystore file does not exist; refusing to build an unsigned APK.")
+    }
+}
+
 android {
     namespace = "app.kamayoq.android"
     // Current Compose libraries require compiling against API 37.1 or later
@@ -57,6 +73,14 @@ android {
                 keyPassword = debugStorePassword
             }
         }
+        if (!releaseKeystorePath.isNullOrEmpty() && !releasePassword.isNullOrEmpty()) {
+            create("release") {
+                storeFile = file(releaseKeystorePath)
+                storePassword = releasePassword
+                keyAlias = "release"
+                keyPassword = releasePassword
+            }
+        }
     }
 
     buildTypes {
@@ -65,6 +89,14 @@ android {
             applicationIdSuffix = ".debug"
             if (!debugKeystorePath.isNullOrEmpty()) {
                 signingConfig = signingConfigs.getByName("fixedDebug")
+            }
+        }
+        getByName("release") {
+            // Minification stays off in 0.1.0: automated tests run on debug, and turning R8 on
+            // without a release test pass risks stripping reflected or WebView-bridged code.
+            isMinifyEnabled = false
+            if (!releaseKeystorePath.isNullOrEmpty() && !releasePassword.isNullOrEmpty()) {
+                signingConfig = signingConfigs.getByName("release")
             }
         }
     }
