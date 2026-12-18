@@ -4,19 +4,20 @@ English · [Português (Brasil)](README.pt-BR.md)
 
 A library and reading app for Android: comics (manga, manhwa, webtoons), novels and books, from your own folders, with an optional [Kavita](https://www.kavitareader.com) server.
 
-> **Status: in early development.** Nothing here is ready for everyday reading yet. Image chapters (CBZ and folders of images) can be read today, from your folders or from your Kavita server; EPUB is next.
+> **Status: in early development, close to the first release (0.1.0).** Image chapters (CBZ and folders of images) and EPUB books and novels can be read today, from your folders or from your Kavita server. What changes in each version is in the [changelog](CHANGELOG.md).
 
 ## Features
 
 Working in the code today:
 
-- Lets you choose a base folder and reads the works in its `Library` folder by a [folder convention](docs/decisions/folder-convention-2026-10-24.md): type folders (`Comics`, `Novels`, `Books`), one folder per work, chapters as CBZ/ZIP files or folders of images, ordered by volume and chapter number.
-- Shows the works and their chapters, and reads image chapters in a vertical strip.
-- Keeps the reading position and marks a chapter as read when its end is reached, following the [progress contract](docs/decisions/progress-contract-2026-10-24.md).
-- Writes a backup of everything except the works' files to the `Backups` folder. Restoring it is not done yet.
+- Lets you choose a base folder and reads the works in its `Library` folder by a [folder convention](docs/decisions/folder-convention-2026-10-24.md): type folders (`Comics`, `Novels`, `Books`), one folder per work, chapters as CBZ/ZIP files, folders of images or EPUB files, ordered by volume and chapter number. A novel compiled in one EPUB is split into chapters by its table of contents. Files that do not fit are listed with the reason.
+- Home (continue reading, chapters that arrived, works added) and a Library by type, with search and reading-state filters.
+- Reads image chapters in a strip or in pages, left to right or right to left, and EPUB in pages or scrolling, with fonts, sizes, margins and page themes.
+- Keeps the reading position, marks a chapter as read when its end is reached and lets you mark chapters and set reading states by hand, following the [progress contract](docs/decisions/progress-contract-2026-10-24.md).
+- Writes a backup of everything except the works' files to the `Backups` folder. It can be restored into an empty app.
 - Connects to your own Kavita server with its address and API key: shows the libraries you include, downloads chapters to read offline and keeps the reading position in step both ways, asking you when both sides changed.
 
-Planned, in this order: EPUB and other text formats through [foliate-js](https://github.com/readest/foliate-js), then the visual base and the app's own extensions.
+Not yet: PDF, CBR/CB7 and text formats other than EPUB; fixed-layout EPUB; zoom in the strip; syncing with Kavita in the background; type folders with Portuguese names.
 
 ## Download
 

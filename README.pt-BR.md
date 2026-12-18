@@ -4,19 +4,20 @@
 
 Um app de biblioteca e leitura para Android: quadrinhos (mangá, manhwa, webtoon), novels e livros, a partir das suas próprias pastas, com um servidor [Kavita](https://www.kavitareader.com) opcional.
 
-> **Estado: no começo do desenvolvimento.** Ainda não serve para a leitura do dia a dia. Hoje já dá para ler capítulos de imagem (CBZ e pastas de imagens), das suas pastas ou do seu servidor Kavita; o EPUB vem a seguir.
+> **Estado: no começo do desenvolvimento, perto da primeira versão (0.1.0).** Hoje já dá para ler capítulos de imagem (CBZ e pastas de imagens) e livros e novels em EPUB, das suas pastas ou do seu servidor Kavita. O que muda em cada versão está no [registro de mudanças](CHANGELOG.md), em inglês.
 
 ## Funções
 
 Já no código:
 
-- Deixa escolher uma pasta-base e lê as obras da pasta `Library` dela pela [convenção de pastas](docs/decisions/folder-convention-2026-10-24.md): pastas de tipo (`Comics`, `Novels`, `Books`), uma pasta por obra, capítulos como arquivos CBZ/ZIP ou pastas de imagens, em ordem de volume e número do capítulo.
-- Mostra as obras e seus capítulos e lê capítulos de imagem numa tira vertical.
-- Guarda a posição de leitura e marca o capítulo como lido ao chegar ao fim, pelo [contrato do progresso](docs/decisions/progress-contract-2026-10-24.md).
-- Grava na pasta `Backups` um backup de tudo, menos os arquivos das obras. Restaurar ainda não existe.
+- Deixa escolher uma pasta-base e lê as obras da pasta `Library` dela pela [convenção de pastas](docs/decisions/folder-convention-2026-10-24.md): pastas de tipo (`Comics`, `Novels`, `Books`), uma pasta por obra, capítulos como arquivos CBZ/ZIP, pastas de imagens ou arquivos EPUB, em ordem de volume e número do capítulo. Uma novel compilada num EPUB só é dividida em capítulos pelo sumário. O que não se encaixa aparece listado com o motivo.
+- Início (continuar lendo, capítulos que chegaram, obras adicionadas) e uma Biblioteca por tipo, com busca e filtros de estado de leitura.
+- Lê capítulos de imagem em tira ou em páginas, da esquerda para a direita ou da direita para a esquerda, e EPUB em páginas ou rolando, com letras, tamanhos, margens e temas de página.
+- Guarda a posição de leitura, marca o capítulo como lido ao chegar ao fim e deixa marcar capítulos e definir estados de leitura à mão, pelo [contrato do progresso](docs/decisions/progress-contract-2026-10-24.md).
+- Grava na pasta `Backups` um backup de tudo, menos os arquivos das obras. Dá para restaurá-lo num app vazio.
 - Conecta ao seu próprio servidor Kavita com o endereço e a chave de API: mostra as bibliotecas que você incluir, baixa capítulos para ler sem rede e mantém a posição de leitura igual nos dois lados, perguntando quando os dois mudaram.
 
-Previsto, nesta ordem: EPUB e outros formatos de texto pelo [foliate-js](https://github.com/readest/foliate-js), depois a base visual e as extensões próprias do app.
+Ainda não: PDF, CBR/CB7 e formatos de texto além do EPUB; EPUB de layout fixo; zoom na tira; sincronizar com o Kavita em segundo plano; pastas de tipo com nome em português.
 
 ## Baixar
 
