@@ -188,7 +188,8 @@ jobs:
           echo "Using $apksigner"
           certs=$("$apksigner" verify --print-certs "$apk")
           printf '%s\n' "$certs"
-          sha256=$(printf '%s\n' "$certs" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          # apksigner names the signer by scheme ("V2 Signer: ...") or by number ("Signer #1 ..."); one key signs.
+          sha256=$(printf '%s\n' "$certs" | sed -n 's/^.*[Ss]igner.*certificate SHA-256 digest: //p' | head -n 1)
           if [ -z "$sha256" ]; then
             echo "Could not read certificate SHA-256 digest from apksigner output." >&2
             exit 1
