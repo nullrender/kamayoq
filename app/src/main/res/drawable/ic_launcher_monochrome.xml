@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The same K as the foreground, for themed icons: the launcher tints it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M35.5 76V32H45.13V51.21Q48.63 50.27 51.36 48.29Q54.09 46.32 56.06 43.7Q58.03 41.08 59.29 38.06Q60.54 35.03 61.09 32H71.84Q71.1 35.8 69.56 39.21Q68.01 42.62 65.67 45.46Q63.32 48.3 60.27 50.46Q57.21 52.61 53.42 53.9V54.42Q57.52 54.16 60.24 55.01Q62.97 55.87 64.69 57.48Q66.41 59.09 67.43 61.17Q68.44 63.24 69.13 65.43L72.5 76H61.83L59.44 66.78Q58.77 64.07 57.53 62.34Q56.29 60.62 54.26 59.82Q52.22 59.02 48.98 59.02H45.13V76Z" />
+</vector>
