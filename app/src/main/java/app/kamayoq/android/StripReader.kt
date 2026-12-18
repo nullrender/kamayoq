@@ -123,7 +123,6 @@ fun ImageReader(
         ReaderMessage(stringResource(R.string.reader_no_pages), onBack, notices = notices)
         return
     }
-    ImmersiveScreen()
     var showControls by rememberSaveable { mutableStateOf(false) }
     val saving = remember(store) { ProgressSaving(store) }
     // The last save failed: said on screen until a later one works; the reading goes on.
@@ -164,6 +163,7 @@ fun ImageReader(
     var hintShown by remember(rightToLeftHint) { mutableStateOf(rightToLeftHint) }
     // While the hint shows, nothing behind it takes focus or a touch: it is read first, as in the text reader.
     val hintShowing = hintShown && mode == ImageMode.PAGES_RIGHT_TO_LEFT
+    ImmersiveScreen(showControls && !hintShowing)
     val controlsAction = stringResource(if (showControls) R.string.reader_hide_controls else R.string.reader_show_controls)
     // The touch zones are physical, left and right of the screen: the reader lays out left to right
     // whatever the system's language, and only its sheets, which are text, keep the system's direction.
@@ -432,7 +432,7 @@ fun ReaderMessage(text: String, onBack: () -> Unit, notices: SnackbarHostState? 
 
 /** Full screen, into the camera cutout, with the screen kept on, while a reader is shown (5.14). */
 @Composable
-internal fun ImmersiveScreen() {
+internal fun ImmersiveScreen(systemBarsShown: Boolean) {
     val view = LocalView.current
     DisposableEffect(view) {
         val window = (view.context as Activity).window

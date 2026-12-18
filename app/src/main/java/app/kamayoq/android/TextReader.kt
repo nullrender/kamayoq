@@ -231,7 +231,9 @@ fun TextReader(
         }
     }
 
-    ImmersiveScreen()
+    // While the hint shows, nothing else on screen takes focus: it is read first (finding 11).
+    val hintShowing = pagesHint && !hintDismissed && ready && flow == ReaderFlow.PAGES && problem == null
+    ImmersiveScreen((controlsShown || problem != null) && !hintShowing)
     val previousPage = stringResource(R.string.reader_previous_page)
     val nextPage = stringResource(R.string.reader_next_page)
     Box(modifier = Modifier.fillMaxSize().background(Color(shown.colors.background))) {
@@ -354,8 +356,6 @@ fun TextReader(
             TextReaderFooter(look.footer, progress, shown.colors)
         }
     }
-    // While the hint shows, nothing else on screen takes focus: it is read first (finding 11).
-    val hintShowing = pagesHint && !hintDismissed && ready && flow == ReaderFlow.PAGES && problem == null
     if ((controlsShown || problem != null) && !hintShowing) {
         TextReaderTopBar(title, progress, onBack, Modifier.align(Alignment.TopCenter).statusBarsPadding())
     }
