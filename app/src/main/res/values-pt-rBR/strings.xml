@@ -13,6 +13,8 @@
     <string name="reader_book_percent">%1$d%% do livro</string>
     <string name="reader_chapter_of">Cap. %1$d de %2$d</string>
     <string name="reader_chapter_percent">%1$d%% do capítulo</string>
+    <string name="reader_book_percent_short">%1$d%%</string>
+    <string name="reader_chapter_place_short">%1$d/%2$d · %3$d%%</string>
     <string name="reader_battery_time">%1$d%% · %2$s</string>
     <string name="reader_settings">Ajustes</string>
     <string name="reader_settings_description">Ajustes de leitura</string>

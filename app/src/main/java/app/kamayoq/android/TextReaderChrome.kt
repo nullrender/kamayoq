@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -70,6 +71,11 @@ private fun TextProgress.place(): String =
 @Composable
 private fun TextProgress.inChapter(): String? = chapter?.let { stringResource(R.string.reader_chapter_percent, percent) }
 
+@Composable
+private fun TextProgress.shortPlace(): String =
+    chapter?.let { stringResource(R.string.reader_chapter_place_short, it.number, it.total, percent) }
+        ?: stringResource(R.string.reader_book_percent_short, percent)
+
 /** The floating bar on top: back to the work, the title and the place (board SinteseLeitorPaginado). */
 @Composable
 internal fun TextReaderTopBar(title: String, progress: TextProgress, onBack: () -> Unit, modifier: Modifier = Modifier) {
@@ -109,7 +115,13 @@ internal fun TextReaderBottomBar(
         IconButton(onClick = { onPreviousChapter?.invoke() }, enabled = enabled && onPreviousChapter != null, modifier = Modifier.size(48.dp), colors = barIconColors()) {
             Icon(KamayoqIcons.back, contentDescription = stringResource(R.string.reader_previous_chapter))
         }
-        TextButton(onClick = onContents, enabled = enabled, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp), colors = barTextColors()) {
+        TextButton(
+            onClick = onContents,
+            enabled = enabled,
+            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+            colors = barTextColors(),
+            contentPadding = BAR_TEXT_PADDING,
+        ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(KamayoqIcons.contents, contentDescription = null, modifier = Modifier.size(20.dp))
                 Text(contentsLabel, fontSize = 10.sp, maxLines = 1)
@@ -129,7 +141,7 @@ private fun ProgressArea(progress: TextProgress, modifier: Modifier, onClick: ((
     val palette = LocalPalette.current
     // The place is a button: it opens Go to (board SinteseLeitorPaginado).
     val description = stringResource(R.string.reader_go_to_place, listOfNotNull(progress.place(), progress.inChapter()).joinToString(" · "))
-    // Said once, as the description: the texts inside it would repeat the place.
+    // Said once, as the description: the short text inside it would repeat the place.
     val touchable = if (onClick != null) {
         Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onClick).clearAndSetSemantics {
             contentDescription = description
@@ -139,26 +151,24 @@ private fun ProgressArea(progress: TextProgress, modifier: Modifier, onClick: ((
     } else {
         Modifier
     }
+    // Tight horizontal inset: the buttons on each side already bring their own padding, and a
+    // 360 dp bar at 1.3x system font needs this space so the short place does not ellipsize.
     Column(
-        modifier = modifier.then(touchable).padding(horizontal = 6.dp),
+        modifier = modifier.then(touchable).padding(horizontal = 2.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(modifier = Modifier.fillMaxWidth().height(4.dp).background(palette.line, RoundedCornerShape(2.dp))) {
             Box(modifier = Modifier.fillMaxWidth(progress.fraction.coerceIn(0f, 1f)).height(4.dp).background(palette.action, RoundedCornerShape(2.dp)))
         }
-        // Each text gets at most its half of a narrow bar and ends in "…" past it, never over the other.
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(
-                progress.place(), style = MaterialTheme.typography.bodySmall, color = palette.secondaryText, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
-            )
-            progress.inChapter()?.let {
-                Text(
-                    it, style = MaterialTheme.typography.bodySmall, color = palette.secondaryText, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).padding(start = 6.dp),
-                )
-            }
-        }
+        // One short line so it fits on a narrow bar; ellipsis is a last resort for very large system fonts.
+        Text(
+            progress.shortPlace(),
+            style = MaterialTheme.typography.bodySmall,
+            color = palette.secondaryText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -173,6 +183,10 @@ internal fun barIconColors() = LocalPalette.current.let {
 internal fun barTextColors() = LocalPalette.current.let {
     ButtonDefaults.textButtonColors(contentColor = it.text, disabledContentColor = it.secondaryText)
 }
+
+// Narrower than Material's default 12 dp horizontal padding so the text buttons in the 360 dp bottom
+// bar leave room for the short place at 1.3x system font; sizeIn(minWidth = 48.dp) keeps the target.
+internal val BAR_TEXT_PADDING = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
 
 @Composable
 internal fun FloatingBar(modifier: Modifier, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {

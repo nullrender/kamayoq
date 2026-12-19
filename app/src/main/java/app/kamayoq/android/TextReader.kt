@@ -585,6 +585,7 @@ private fun SettingsButton(enabled: Boolean, onClick: () -> Unit) {
         onClick = onClick,
         enabled = enabled,
         colors = barTextColors(),
+        contentPadding = BAR_TEXT_PADDING,
         modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics { contentDescription = description },
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
