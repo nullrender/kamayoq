@@ -30,5 +30,9 @@ object BaseFolder {
      * `Library` (ignoring case and accents) or [children] already contains a type folder
      * (`Comics`, `Novels` or `Books`).
      */
-    fun looksLikeLibrary(name: String, children: List<FolderEntry>): Boolean = false
+    fun looksLikeLibrary(name: String, children: List<FolderEntry>): Boolean {
+        if (find(children, BaseSubfolder.LIBRARY) != null) return false
+        return FolderConvention.fold(name) == FolderConvention.fold(BaseSubfolder.LIBRARY.folderName) ||
+            children.any { it.isFolder && FolderConvention.isTypeFolder(it.name) }
+    }
 }

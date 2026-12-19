@@ -65,6 +65,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import app.kamayoq.core.backup.BackupFormat
 import app.kamayoq.core.downloads.DownloadDecision
 import app.kamayoq.core.downloads.DownloadPolicy
+import app.kamayoq.core.library.BaseFolder
 import app.kamayoq.core.library.IgnoreReason
 import app.kamayoq.core.library.IgnoredFile
 import app.kamayoq.core.library.StateFilter
@@ -196,6 +197,7 @@ fun LibraryApp(
     var tree by remember { mutableStateOf(folder.saved()) }
     var accessLost by remember { mutableStateOf(false) }
     var accessRefused by remember { mutableStateOf(false) }
+    var folderIsLibrary by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
     var scanFailed by remember { mutableStateOf(false) }
     var kavitaFailed by remember { mutableStateOf(false) }
@@ -461,6 +463,7 @@ fun LibraryApp(
                 tree = null
                 accessLost = false
                 accessRefused = false
+                folderIsLibrary = false
                 scanning = false
                 scanFailed = false
                 ignored = emptyList()
@@ -480,23 +483,46 @@ fun LibraryApp(
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { chosen ->
         if (chosen != null) {
-            try {
-                folder.choose(chosen)
-            } catch (e: SecurityException) {
-                // This used to close the app.
-                Log.e(TAG, "Android kept no access to the chosen folder", e)
-                accessRefused = true
-                return@rememberLauncherForActivityResult
+            scope.launch {
+                // A person may pick the Library folder itself; saving it would create an empty Library/Library inside it.
+                val wrongLevel = try {
+                    withContext(Dispatchers.IO) {
+                        BaseFolder.looksLikeLibrary(
+                            folder.name(chosen),
+                            folder.children(chosen, folder.rootId(chosen)),
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "Checking whether the chosen folder is Library failed", e)
+                    false
+                }
+                if (wrongLevel) {
+                    accessRefused = false
+                    folderIsLibrary = true
+                    return@launch
+                }
+                try {
+                    folder.choose(chosen)
+                } catch (e: SecurityException) {
+                    // This used to close the app.
+                    Log.e(TAG, "Android kept no access to the chosen folder", e)
+                    folderIsLibrary = false
+                    accessRefused = true
+                    return@launch
+                }
+                if (chosen != tree) {
+                    folderName = null
+                    folderBackupAt = null
+                }
+                tree = chosen
+                accessLost = false
+                accessRefused = false
+                folderIsLibrary = false
+                stoppedFolderOutcome = null
+                refresh(chosen)
             }
-            if (chosen != tree) {
-                folderName = null
-                folderBackupAt = null
-            }
-            tree = chosen
-            accessLost = false
-            accessRefused = false
-            stoppedFolderOutcome = null
-            scope.launch { refresh(chosen) }
         }
     }
 
@@ -1133,6 +1159,7 @@ fun LibraryApp(
                                 folderName = folderName,
                                 folderAccessLost = accessLost,
                                 folderAccessRefused = accessRefused,
+                                folderIsLibrary = folderIsLibrary,
                                 kavitaAddress = kavitaAddress,
                                 kavitaLastSyncAt = kavitaLastSyncAt,
                                 kavitaKeptWorks = kavitaKeptWorks,
@@ -1168,6 +1195,7 @@ fun LibraryApp(
                             hasFolder = tree != null,
                             accessLost = accessLost,
                             accessRefused = accessRefused,
+                            folderIsLibrary = folderIsLibrary,
                             scanning = scanning,
                             scanFailed = scanFailed,
                             kavitaFailed = kavitaFailed,
@@ -1302,6 +1330,7 @@ private fun LibraryScreen(
     hasFolder: Boolean,
     accessLost: Boolean,
     accessRefused: Boolean,
+    folderIsLibrary: Boolean,
     scanning: Boolean,
     scanFailed: Boolean,
     kavitaFailed: Boolean,
@@ -1361,6 +1390,13 @@ private fun LibraryScreen(
             accessRefused -> {
                 Notice(R.string.folder_access_refused, onChooseFolder)
                 WorkList(kavitaRows, 0, listState, collapsed, query, onToggleSection, onOpenWork, onOpenIgnored, stateFilter, onStateFilter)
+            }
+            folderIsLibrary -> {
+                Notice(R.string.folder_is_library, onChooseFolder)
+                // The warning is about the new choice; a readable folder chosen before keeps its works in the list.
+                val visibleRows = if (hasFolder && !accessLost) rows.orEmpty() else kavitaRows
+                val visibleIgnored = if (hasFolder && !accessLost) ignoredCount else 0
+                WorkList(visibleRows, visibleIgnored, listState, collapsed, query, onToggleSection, onOpenWork, onOpenIgnored, stateFilter, onStateFilter)
             }
             firstOpening -> FirstOpening(
                 restoreBusy = restores.reading || restores.restoring,

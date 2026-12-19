@@ -286,6 +286,6 @@ object FolderConvention {
 
     internal fun isTypeFolder(name: String): Boolean = fold(name) in typeFolders
 
-    private fun fold(name: String): String =
+    internal fun fold(name: String): String =
         Normalizer.normalize(name.trim(), Normalizer.Form.NFD).replace(Regex("""\p{M}+"""), "").lowercase()
 }

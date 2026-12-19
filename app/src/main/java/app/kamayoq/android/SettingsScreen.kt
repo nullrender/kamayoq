@@ -95,6 +95,7 @@ internal fun SettingsScreen(
     folderName: String? = null,
     folderAccessLost: Boolean = false,
     folderAccessRefused: Boolean = false,
+    folderIsLibrary: Boolean = false,
     kavitaAddress: String? = null,
     kavitaLastSyncAt: Instant? = null,
     kavitaKeptWorks: Int = 0,
@@ -146,9 +147,10 @@ internal fun SettingsScreen(
             style = MaterialTheme.typography.headlineMedium,
             modifier = Modifier.padding(vertical = 8.dp).semantics { heading() },
         )
-        val folderError = folderAccessRefused || folderAccessLost
+        val folderError = folderAccessRefused || folderIsLibrary || folderAccessLost
         val folderStatus = when {
             folderAccessRefused -> stringResource(R.string.folder_access_refused)
+            folderIsLibrary -> stringResource(R.string.folder_is_library)
             folderAccessLost -> stringResource(R.string.folder_access_lost)
             !hasFolder -> stringResource(R.string.settings_folder_none)
             !folderName.isNullOrBlank() -> folderName
