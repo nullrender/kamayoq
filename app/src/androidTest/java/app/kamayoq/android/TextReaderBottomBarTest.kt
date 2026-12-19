@@ -121,7 +121,12 @@ class TextReaderBottomBarTest {
                 "size=${layout.size} needs=${layout.multiParagraph.intrinsics.maxIntrinsicWidth} height=${layout.multiParagraph.height} " +
                 "overflowWidth=${layout.didOverflowWidth} overflowHeight=${layout.didOverflowHeight} " +
                 "density=${layout.layoutInput.density.density} fontScale=${layout.layoutInput.density.fontScale} bar=${barLayout()}"
-            assertFalse("'$label' overflowed visually in 360 dp bar (fontScale=$fontScale): $sizes", layout.hasVisualOverflow)
+            // Not hasVisualOverflow: with an ellipsis the paragraph takes the whole width it is given while
+            // the text keeps its own, and Compose counts that gap as overflowing (TextLayoutResult.didOverflowWidth).
+            assertTrue(
+                "'$label' needs more than the 360 dp bar gives it (fontScale=$fontScale): $sizes",
+                layout.multiParagraph.intrinsics.maxIntrinsicWidth <= layout.layoutInput.constraints.maxWidth,
+            )
             assertFalse("'$label' was ellipsized in 360 dp bar (fontScale=$fontScale): $sizes", layout.isLineEllipsized(0))
         }
     }
