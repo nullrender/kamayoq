@@ -61,6 +61,15 @@ class TextReaderBottomBarTest {
         }
     }
 
+    /** Left and width, in px, of every node in the bar, to see which one takes the place's room. */
+    private fun barLayout(): String = compose.onAllNodes(SemanticsMatcher("any") { true }, useUnmergedTree = true)
+        .fetchSemanticsNodes().joinToString(" ") { node ->
+            val name = node.config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }
+                ?: node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString()
+                ?: "#${node.id}"
+            "[$name ${node.boundsInRoot.left.toInt()}+${node.boundsInRoot.width.toInt()}]"
+        }
+
     private fun assertPlaceFitsWithoutEllipsis(progress: TextProgress, fontScale: Float) {
         val contentsLabel = context.getString(R.string.reader_chapters)
         val settingsLabel = context.getString(R.string.reader_settings)
@@ -107,8 +116,13 @@ class TextReaderBottomBarTest {
             assertTrue("no text layout returned for '$label'", layouts.isNotEmpty())
             val layout = layouts.first()
             assertTrue("'$label' laid out no lines", layout.lineCount > 0)
-            assertFalse("'$label' overflowed visually in 360 dp bar (fontScale=$fontScale)", layout.hasVisualOverflow)
-            assertFalse("'$label' was ellipsized in 360 dp bar (fontScale=$fontScale)", layout.isLineEllipsized(0))
+            // What the text got and what it needed, in px, so a failure says why instead of only that.
+            val sizes = "maxWidth=${layout.layoutInput.constraints.maxWidth} maxHeight=${layout.layoutInput.constraints.maxHeight} " +
+                "size=${layout.size} needs=${layout.multiParagraph.intrinsics.maxIntrinsicWidth} height=${layout.multiParagraph.height} " +
+                "overflowWidth=${layout.didOverflowWidth} overflowHeight=${layout.didOverflowHeight} " +
+                "density=${layout.layoutInput.density.density} fontScale=${layout.layoutInput.density.fontScale} bar=${barLayout()}"
+            assertFalse("'$label' overflowed visually in 360 dp bar (fontScale=$fontScale): $sizes", layout.hasVisualOverflow)
+            assertFalse("'$label' was ellipsized in 360 dp bar (fontScale=$fontScale): $sizes", layout.isLineEllipsized(0))
         }
     }
 
