@@ -41,6 +41,7 @@ import app.kamayoq.core.kavita.ImportedWork
 import app.kamayoq.core.kavita.KavitaConnection
 import app.kamayoq.core.kavita.RemoteProgress
 import app.kamayoq.core.library.ChapterFormat
+import app.kamayoq.core.library.FolderEntry
 import app.kamayoq.core.library.LocalLibrary
 import app.kamayoq.core.library.FileStamp
 import app.kamayoq.core.library.ReadingUnit
@@ -69,6 +70,7 @@ import java.util.concurrent.TimeUnit
 import javax.crypto.KeyGenerator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -357,6 +359,35 @@ class LibraryAppTest {
 
         val started = checkNotNull(shadowOf(compose.activity).nextStartedActivityForResult) { "No picker was opened" }
         assertEquals(Intent.ACTION_OPEN_DOCUMENT_TREE, started.intent.action)
+    }
+
+    @Test
+    fun `dado o app vazio, quando o seletor de pasta responde com a própria pasta Library, então aparece o aviso, nada é guardado nem criado e o botão reabre o seletor`() {
+        val folder = FolderInMemory(app, emptyList()).apply {
+            chosen = false
+            displayName = "Library"
+            rootChildren = listOf(FolderEntry("comics", "Comics", isFolder = true, size = 0, modified = 1))
+        }
+        compose.setContent { LibraryApp(app.store, folder, app.opening, app.backups, app.kavita, app.kavitaSync, "test-device", app.restores) }
+        compose.goToLibrary(app)
+        waitFor(app.getString(R.string.source_files))
+
+        tap(app.getString(R.string.source_files))
+        compose.waitForIdle()
+        val started = checkNotNull(shadowOf(compose.activity).nextStartedActivityForResult) { "No picker was opened" }
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT_TREE, started.intent.action)
+        val picked = Uri.parse("content://test/tree/primary%3AKamayoq%2FLibrary")
+        shadowOf(compose.activity).receiveResult(started.intent, Activity.RESULT_OK, Intent().setData(picked))
+
+        waitFor(app.getString(R.string.folder_is_library))
+        assertNull(folder.saved())
+        assertTrue(app.contentResolver.persistedUriPermissions.isEmpty())
+        assertTrue(folder.subfolderRequests.isEmpty())
+
+        tap(app.getString(R.string.choose_folder))
+        compose.waitForIdle()
+        val reopened = checkNotNull(shadowOf(compose.activity).nextStartedActivityForResult) { "No picker was reopened" }
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT_TREE, reopened.intent.action)
     }
 
     @Test

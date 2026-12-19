@@ -284,6 +284,8 @@ object FolderConvention {
     private fun isCover(name: String) =
         stem(name).equals("cover", ignoreCase = true) && extension(name) in imageExtensions
 
+    internal fun isTypeFolder(name: String): Boolean = fold(name) in typeFolders
+
     private fun fold(name: String): String =
         Normalizer.normalize(name.trim(), Normalizer.Form.NFD).replace(Regex("""\p{M}+"""), "").lowercase()
 }

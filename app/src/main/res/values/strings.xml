@@ -109,6 +109,8 @@
     <string name="folder_access_lost">Kamayoq can no longer open the chosen folder. Choose it again to see your works.</string>
     <!-- Main screen, when Android let the app keep no access to the folder just chosen. -->
     <string name="folder_access_refused">Android didn\'t let Kamayoq keep access to this folder. Choose it again, or choose another folder.</string>
+    <!-- Main screen, when the chosen folder looks like the Library folder itself rather than the base folder. "Library" is the folder's name on disk: never translated. -->
+    <string name="folder_is_library">This looks like the Library folder itself. Choose the folder that contains it.</string>
     <!-- While the chosen folder is being read. -->
     <string name="reading_folder">Reading the folder…</string>
     <!-- When reading the chosen folder failed; the works already shown stay. -->

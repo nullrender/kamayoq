@@ -101,6 +101,7 @@
     <string name="change_folder">Trocar pasta</string>
     <string name="folder_access_lost">O Kamayoq não consegue mais abrir a pasta escolhida. Escolha a pasta de novo para ver suas obras.</string>
     <string name="folder_access_refused">O Android não deixou o Kamayoq guardar o acesso a esta pasta. Escolha de novo ou escolha outra pasta.</string>
+    <string name="folder_is_library">Esta parece ser a própria pasta Library. Escolha a pasta que a contém.</string>
     <string name="reading_folder">Lendo a pasta…</string>
     <string name="reading_folder_failed">Não foi possível ler a pasta. As obras abaixo são da última leitura que deu certo.</string>
     <string name="no_works_found">Nenhuma obra na pasta Library. Coloque suas obras lá, depois feche o Kamayoq e abra de novo.</string>

@@ -2,7 +2,9 @@ package app.kamayoq.core.library
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class BaseFolderTest {
 
@@ -40,5 +42,40 @@ class BaseFolderTest {
         val children = listOf(folder("Manhwa"), folder("Quadrinhos"), file("solto.cbz"))
 
         assertNull(BaseFolder.find(children, BaseSubfolder.LIBRARY))
+    }
+
+    @Test
+    fun `dado uma pasta chamada Library sem Library dentro, então parece ser a própria Library`() {
+        assertTrue(BaseFolder.looksLikeLibrary("Library", emptyList()))
+    }
+
+    @Test
+    fun `dado uma pasta chamada library em outra caixa sem Library dentro, então parece ser a própria Library`() {
+        assertTrue(BaseFolder.looksLikeLibrary("library", emptyList()))
+    }
+
+    @Test
+    fun `dado uma pasta Kamayoq com Comics dentro e sem Library, então parece ser a própria Library`() {
+        assertTrue(BaseFolder.looksLikeLibrary("Kamayoq", listOf(folder("Comics"))))
+    }
+
+    @Test
+    fun `dado uma pasta com NOVELS em outra caixa e sem Library, então parece ser a própria Library`() {
+        assertTrue(BaseFolder.looksLikeLibrary("Kamayoq", listOf(folder("NOVELS"))))
+    }
+
+    @Test
+    fun `dado uma pasta Kamayoq com Library dentro, mesmo com Comics solto, então não parece ser a própria Library`() {
+        assertFalse(BaseFolder.looksLikeLibrary("Kamayoq", listOf(folder("Library"), folder("Comics"))))
+    }
+
+    @Test
+    fun `dado uma pasta Kamayoq vazia, então não parece ser a própria Library`() {
+        assertFalse(BaseFolder.looksLikeLibrary("Kamayoq", emptyList()))
+    }
+
+    @Test
+    fun `dado uma pasta Kamayoq com um arquivo chamado Comics, então não parece ser a própria Library`() {
+        assertFalse(BaseFolder.looksLikeLibrary("Kamayoq", listOf(file("Comics"))))
     }
 }

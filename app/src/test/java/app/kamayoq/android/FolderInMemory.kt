@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import app.kamayoq.core.library.BaseSubfolder
 import app.kamayoq.core.library.FolderEntry
+import java.util.concurrent.CopyOnWriteArrayList
 
 /** A chosen folder with [titles] as works in `Comics`, each with one chapter, for the screen tests. */
 class FolderInMemory(context: Context, var titles: List<String>) : ChosenFolder(context) {
@@ -45,10 +46,17 @@ class FolderInMemory(context: Context, var titles: List<String>) : ChosenFolder(
     /** False when no folder was chosen yet. */
     var chosen = true
 
-    override fun saved(): Uri? = tree.takeIf { chosen }
+    /** Direct children of the chosen folder's root, replacing the default listing when set. */
+    var rootChildren: List<FolderEntry>? = null
+
+    /** Every call made to [subfolderId], so tests can check that nothing was created. */
+    val subfolderRequests: MutableList<BaseSubfolder> = CopyOnWriteArrayList()
+
+    override fun saved(): Uri? = super.saved() ?: tree.takeIf { chosen }
 
     override fun forget() {
         chosen = false
+        super.forget()
     }
 
     override fun canRead(tree: Uri) = readable
@@ -58,6 +66,7 @@ class FolderInMemory(context: Context, var titles: List<String>) : ChosenFolder(
     override fun name(tree: Uri): String = displayName
 
     override fun subfolderId(tree: Uri, subfolder: BaseSubfolder): String {
+        subfolderRequests += subfolder
         check(!readOnlyWithoutLibrary) { "The folder provider could not create ${subfolder.folderName}" }
         return "library"
     }
@@ -66,7 +75,7 @@ class FolderInMemory(context: Context, var titles: List<String>) : ChosenFolder(
         if (failing) beforeFailing()
         check(!failing) { "The folder stopped answering" }
         return when (folderId) {
-            rootId(tree) -> listOfNotNull(
+            rootId(tree) -> rootChildren ?: listOfNotNull(
                 FolderEntry("backups", BaseSubfolder.BACKUPS.folderName, isFolder = true, size = 0, modified = 1)
                     .takeIf { backupFiles.isNotEmpty() },
             )

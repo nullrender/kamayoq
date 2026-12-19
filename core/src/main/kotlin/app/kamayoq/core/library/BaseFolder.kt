@@ -23,4 +23,12 @@ object BaseFolder {
         return folders.firstOrNull { it.name == subfolder.folderName }
             ?: folders.firstOrNull { it.name.equals(subfolder.folderName, ignoreCase = true) }
     }
+
+    /**
+     * Whether the chosen folder looks like the `Library` folder itself rather than the base folder
+     * that contains it: it has no `Library` subfolder of its own, and either its [name] is
+     * `Library` (ignoring case and accents) or [children] already contains a type folder
+     * (`Comics`, `Novels` or `Books`).
+     */
+    fun looksLikeLibrary(name: String, children: List<FolderEntry>): Boolean = false
 }
