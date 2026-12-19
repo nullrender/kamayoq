@@ -65,6 +65,7 @@ class TextReaderChromeTest {
         TextButton(
             onClick = {},
             colors = barTextColors(),
+            contentPadding = BAR_TEXT_PADDING,
             modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics { contentDescription = description },
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {

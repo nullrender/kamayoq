@@ -3,7 +3,7 @@ package app.kamayoq.android
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,6 +48,7 @@ class TextReaderBottomBarTest {
         TextButton(
             onClick = {},
             colors = barTextColors(),
+            contentPadding = BAR_TEXT_PADDING,
             modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics { contentDescription = description },
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -66,7 +67,9 @@ class TextReaderBottomBarTest {
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = fontScale)) {
                 KamayoqTheme {
-                    Box(Modifier.width(360.dp)) {
+                    // requiredWidth, not width: the CI emulator's screen is 320 dp wide (skin 320x640), and
+                    // width(360.dp) was squeezed to it, so the bar measured 320 dp instead of a 360 dp phone's.
+                    Box(Modifier.requiredWidth(360.dp)) {
                         // Without Go to: as a button, ProgressArea clears child semantics and hides the text layout.
                         TextReaderBottomBar(
                             enabled = true,
