@@ -87,9 +87,38 @@ internal object AboutInfo {
             "OkHttp",
             "Okio",
             "Kotlin",
+            "AndroidX Annotation",
+            "AndroidX Arch Core",
+            "AndroidX Autofill",
+            "AndroidX Collection",
+            "AndroidX Concurrent",
+            "AndroidX Core",
+            "AndroidX CustomView",
+            "AndroidX Emoji2",
+            "AndroidX Graphics",
+            "AndroidX Interpolator",
+            "AndroidX NavigationEvent",
+            "AndroidX ProfileInstaller",
+            "AndroidX SavedState",
+            "AndroidX SQLite",
+            "AndroidX Startup",
+            "AndroidX Tracing",
+            "AndroidX VersionedParcelable",
+            "AndroidX Window",
+            "Guava ListenableFuture",
+            "JSpecify",
+            "JetBrains Java Annotations",
         )) {
             add(LicenseNotice(library, "Apache-2.0", APACHE_2_ASSET))
         }
+        add(
+            LicenseNotice(
+                name = "Public Suffix List (in OkHttp)",
+                license = "MPL-2.0",
+                assetPath = "licenses/mpl-2.0.txt",
+                sourceUrl = "https://publicsuffix.org/list/",
+            ),
+        )
     }
 }
 
@@ -262,6 +291,13 @@ private fun LicenseRow(notice: LicenseNotice, onClick: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            notice.sourceUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                Text(
+                    stringResource(R.string.about_license_source, url),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         Icon(
             KamayoqIcons.chevron,

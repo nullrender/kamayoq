@@ -537,6 +537,8 @@
     <string name="about_license_heading">License</string>
     <string name="about_third_party_licenses">Third-party licenses</string>
     <string name="about_open_license">Read full license</string>
+    <!-- %1$s is the URL where the covered source can be obtained. -->
+    <string name="about_license_source">Source: %1$s</string>
     <string name="about_license_load_failed">Couldn\'t open this license.</string>
     <!-- Download only on Wi-Fi (slice 7, item 6): Settings switch and notice when blocked. -->
     <string name="settings_download_wifi_only">Download only on Wi-Fi</string>

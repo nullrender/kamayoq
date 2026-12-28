@@ -460,6 +460,7 @@
     <string name="about_license_heading">Licença</string>
     <string name="about_third_party_licenses">Licenças de terceiros</string>
     <string name="about_open_license">Ler a licença completa</string>
+    <string name="about_license_source">Fonte: %1$s</string>
     <string name="about_license_load_failed">Não foi possível abrir esta licença.</string>
     <string name="settings_download_wifi_only">Baixar só no Wi-Fi</string>
     <string name="settings_download_wifi_only_on">Ligado · não baixa em dados móveis nem em rede que cobra pelo uso</string>
