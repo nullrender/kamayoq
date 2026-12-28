@@ -37,10 +37,10 @@ class KavitaChapterFiles(
         file(chapter, stillWanted = { true }) { address to key }
 
     /**
-     * The chapter's file. Downloaded when there is none, or when the content must be checked and the
-     * server can give a newer one; without the server, what is kept is still good to read. [server]
-     * gives address and key, and may throw [IOException]: it is asked only for a download. Throws
-     * [IOException] when there is neither. A download stops when [stillWanted] says no.
+     * The chapter's file. Downloaded when there is none, or when the server may have a newer file;
+     * without the server, what is kept is still good to read. [server] gives address and key, and
+     * may throw [IOException]: it is asked only for a download. Throws [IOException] when there is
+     * neither. A download stops when [stillWanted] says no.
      */
     fun file(chapter: StoredChapter, stillWanted: () -> Boolean, server: () -> Pair<String, String>): KavitaChapterFile {
         // One at a time per chapter: leaving and opening again may start a second one, and the older
@@ -49,7 +49,10 @@ class KavitaChapterFiles(
         return synchronized(locks.computeIfAbsent(chapter.path) { Any() }) {
             // A downloaded copy comes first, and a newer content replaces it where it is.
             val kept = downloadedFile(chapter)?.takeIf(File::exists) ?: File(folder, nameOf(chapter))
-            if (kept.exists() && !chapter.needsContentCheck) KavitaChapterFile(kept, outdated = false)
+            // Only a server-reported change (needsFreshDownload) makes a kept copy stale; an
+            // unopened download still lacks a local hash until the reader hashes it on opening, so
+            // it must open offline without being marked outdated.
+            if (kept.exists() && !chapter.needsFreshDownload) KavitaChapterFile(kept, outdated = false)
             else download(chapter, kept, stillWanted, server)
         }
     }
@@ -67,7 +70,7 @@ class KavitaChapterFiles(
             if (target.exists()) return@synchronized false
             target.parentFile.mkdirs()
             val cached = File(folder, nameOf(chapter))
-            if (cached.exists() && !chapter.needsContentCheck) {
+            if (cached.exists() && !chapter.needsFreshDownload) {
                 val moved = synchronized(fileOps) { stillWanted() && cached.renameTo(target) }
                 if (moved) return@synchronized true
             }

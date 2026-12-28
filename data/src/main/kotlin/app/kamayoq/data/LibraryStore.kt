@@ -95,6 +95,12 @@ data class StoredChapter(
     val origin: String,
     /** Where it starts inside a file split by its table of contents; empty for a whole file. */
     val tocKey: String = "",
+    /**
+     * True for a Kavita chapter whose kept file may no longer match the server (`needs_check = 1`).
+     * Separate from [needsContentCheck] because a freshly downloaded chapter still has no local
+     * hash until its first opening, which does not make the downloaded file stale.
+     */
+    val needsFreshDownload: Boolean = origin == LibraryStore.KAVITA && needsContentCheck,
 )
 
 /**
@@ -2191,12 +2197,14 @@ class LibraryStore(driver: SqlDriver, private val newId: () -> String = { UUID.r
             needsContentCheck: Long,
             origin: String,
             tocKey: String,
+            needsFreshDownload: Long,
         ) = StoredChapter(
             id, workId, path, name, UnitKind.valueOf(kind), number, ChapterFormat.valueOf(format),
             present = present == 1L,
             needsContentCheck = needsContentCheck == 1L,
             origin = origin,
             tocKey = tocKey,
+            needsFreshDownload = needsFreshDownload == 1L,
         )
 
         // A path never holds a NUL, so a path and a key cannot run into each other.

@@ -183,7 +183,8 @@ presentOfWork:
 SELECT chapter.id, work_version.work_id, chapter.path, chapter.name, chapter.kind, chapter.number, chapter.format,
     CASE WHEN chapter.present = 1 AND work_version.present = 1 THEN 1 ELSE 0 END AS present,
     CASE WHEN chapter.needs_check = 1 OR chapter.content_hash IS NULL THEN 1 ELSE 0 END AS needs_content_check,
-    work_version.origin, chapter.toc_href
+    work_version.origin, chapter.toc_href,
+    CASE WHEN work_version.origin = 'kavita' AND chapter.needs_check = 1 THEN 1 ELSE 0 END AS needs_fresh_download
 FROM chapter
 JOIN work_version ON work_version.id = chapter.version_id
 -- A chapter of a work whose folder is gone is not in the folder either.
