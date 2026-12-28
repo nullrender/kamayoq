@@ -13,6 +13,11 @@ import app.kamayoq.core.progress.ReadMark
 import app.kamayoq.core.progress.ReadMarkSource
 import app.kamayoq.core.progress.StripPosition
 import app.kamayoq.core.progress.strip
+import app.kamayoq.data.kavita.KavitaChapterFiles
+import app.kamayoq.data.kavita.KavitaClient
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
 import java.time.Instant
 import java.util.Properties
 import kotlin.test.AfterTest
@@ -347,6 +352,24 @@ class KavitaImportTest {
         assertNull(store.syncItem(chapterId))
         store.confirmContent(chapterId, "hash")
         assertEquals(1, store.syncItems(server).size)
+    }
+
+    @Test
+    fun `dado um capítulo do Kavita baixado e nunca aberto, quando peço o arquivo sem rede, então vem o guardado sem marcar como desatualizado`() {
+        store.importKavita(server, listOf(work(1, "Sakamoto Days", chapter(10))))
+        val chapter = store.chapters(work("Sakamoto Days").id).single()
+        val folder = Files.createTempDirectory("kamayoq-offline").toFile()
+        try {
+            val downloads = File(folder, "downloads").apply { mkdirs() }
+            File(downloads, "10.cbz").writeText("kept")
+            val files = KavitaChapterFiles(KavitaClient(), File(folder, "cache"), downloads)
+
+            val kept = files.file(chapter, stillWanted = { true }) { throw IOException("No network") }
+
+            assertFalse(kept.outdated)
+        } finally {
+            folder.deleteRecursively()
+        }
     }
 
     @Test

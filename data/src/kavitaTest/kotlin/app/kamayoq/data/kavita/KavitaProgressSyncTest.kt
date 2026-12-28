@@ -8,11 +8,14 @@ import app.kamayoq.core.progress.ReadMarkSource
 import app.kamayoq.core.progress.StripPosition
 import app.kamayoq.core.progress.TextPosition
 import app.kamayoq.core.progress.strip
+import app.kamayoq.data.ArchiveOpening
 import app.kamayoq.data.LibraryStore
 import app.kamayoq.core.kavita.RemoteProgress
 import app.kamayoq.data.StoredChapter
 import app.kamayoq.data.SyncItem
+import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
@@ -406,6 +409,53 @@ class KavitaProgressSyncTest {
 
         assertEquals(here.id, store.resumeChapter(work.id)?.id)
         assertEquals(listOf(LibraryStore.CONFLICT to there.id), store.alternatives(work.id).map { it.reason to it.chapterId })
+    }
+
+    @Test
+    fun `dado um capítulo baixado lido sem rede e outro avançado no Kavita, quando sincronizo tudo, então a retomada fica e o do Kavita vira conflito`() {
+        val cache = Files.createTempDirectory("kamayoq-offline-conflict").toFile()
+        try {
+            chapter(1.0)
+            val work = store.works().single { it.title == "Offline Crossed Work" }
+            val chapters = store.chapters(work.id)
+            val here = chapters[1]
+            val there = chapters[2]
+            val remoteOffline = KavitaServer.works(KavitaServer.mutableLibraryId).single { it.name == "Offline Crossed Work" }
+            val remoteChapters = KavitaServer.chapters(remoteOffline.id)
+            val hereRemote = remoteChapters.single { it.id.toString() == here.path }
+            val thereRemote = remoteChapters.single { it.id.toString() == there.path }
+            // Earlier syncs adopted the server's chapter as the resume; the other chapter was downloaded without opening it yet.
+            KavitaServer.saveProgress(remoteOffline, thereRemote, page = 2)
+            sync.all(address, key, KavitaImport(client, store).run(key))
+            assertEquals(there.id, store.resumeChapter(work.id)?.id)
+            val files = KavitaChapterFiles(client, File(cache, "kavita"), File(cache, "downloads"))
+            files.download(here, stillWanted = { true }) { address to key }
+
+            // The server advances its chapter while this device opens and reads the downloaded chapter offline.
+            KavitaServer.saveProgress(remoteOffline, thereRemote, page = 5)
+            val storedHere = store.chapters(work.id).single { it.id == here.id }
+            val kept = files.file(storedHere, stillWanted = { true }) { "http://localhost:1" to key }
+            val archives = ArchiveOpening(store, File(cache, "reader"))
+            val opened = archives.open(archives.begin(), storedHere, kept.file.inputStream())
+            try {
+                if (kept.outdated) store.doubtContent(opened.chapterId)
+                read(storedHere.copy(id = opened.chapterId), 6)
+            } finally {
+                archives.release(opened)
+            }
+            sync.afterReading("http://localhost:1", key, opened.chapterId)
+
+            sync.all(address, key, KavitaImport(client, store).run(key))
+
+            assertEquals(opened.chapterId, store.resumeChapter(work.id)?.id)
+            assertEquals(
+                listOf(there.id to 5),
+                store.alternatives(work.id).filter { it.reason == LibraryStore.CONFLICT }.map { it.chapterId to it.page },
+            )
+            assertEquals(6, KavitaServer.progress(hereRemote).getValue("pageNum").jsonPrimitive.int)
+        } finally {
+            cache.deleteRecursively()
+        }
     }
 
     @Test
