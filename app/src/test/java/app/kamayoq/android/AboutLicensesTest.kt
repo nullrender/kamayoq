@@ -96,4 +96,59 @@ class AboutLicensesTest {
             )
         }
     }
+
+    @Test
+    fun `dado o que vai no APK de release, então o Sobre lista também as demais famílias em Apache 2`() {
+        val byName = AboutInfo.licenses.associateBy { it.name }
+        val additionalApacheFamilies = listOf(
+            "AndroidX Annotation",
+            "AndroidX Arch Core",
+            "AndroidX Autofill",
+            "AndroidX Collection",
+            "AndroidX Concurrent",
+            "AndroidX Core",
+            "AndroidX CustomView",
+            "AndroidX Emoji2",
+            "AndroidX Graphics",
+            "AndroidX Interpolator",
+            "AndroidX NavigationEvent",
+            "AndroidX ProfileInstaller",
+            "AndroidX SavedState",
+            "AndroidX SQLite",
+            "AndroidX Startup",
+            "AndroidX Tracing",
+            "AndroidX VersionedParcelable",
+            "AndroidX Window",
+            "Guava ListenableFuture",
+            "JSpecify",
+            "JetBrains Java Annotations",
+        )
+        val missing = additionalApacheFamilies.filterNot { it in byName }
+        assertTrue("Faltam famílias Apache-2.0 no Sobre: $missing", missing.isEmpty())
+
+        for (family in additionalApacheFamilies) {
+            val notice = byName.requireNotice(family)
+            assertEquals("Apache-2.0", notice.license)
+            assertEquals("licenses/apache-2.0.txt", notice.assetPath)
+            val apacheText = assetText(notice.assetPath)
+            assertTrue(
+                "$family não traz a Apache License 2.0",
+                apacheText.contains("Apache License") && apacheText.contains("Version 2.0"),
+            )
+        }
+    }
+
+    @Test
+    fun `dado a Public Suffix List embutida no OkHttp, então o Sobre a lista em MPL 2 com o arquivo da licença e o endereço da lista`() {
+        val byName = AboutInfo.licenses.associateBy { it.name }
+        val psl = byName.requireNotice("Public Suffix List (in OkHttp)")
+        assertEquals("MPL-2.0", psl.license)
+        assertEquals("licenses/mpl-2.0.txt", psl.assetPath)
+        assertEquals("https://publicsuffix.org/list/", psl.sourceUrl)
+        val mplText = assetText(psl.assetPath)
+        assertTrue(
+            "Public Suffix List não traz a Mozilla Public License 2.0",
+            mplText.contains("Mozilla Public License") && mplText.contains("Version 2.0"),
+        )
+    }
 }

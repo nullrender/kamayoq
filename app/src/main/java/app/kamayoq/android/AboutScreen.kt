@@ -49,13 +49,16 @@ private val PARAGRAPH_BREAK = Regex("""\r?\n\s*\r?\n""")
 
 /**
  * A license shown on the About screen: [name] identifies the app, font or library, [license] is
- * its short identifier (such as GPL-3.0-or-later, OFL-1.1, MIT or Apache-2.0), and [assetPath]
- * points to the full license text bundled inside the APK's assets.
+ * its short identifier (such as GPL-3.0-or-later, OFL-1.1, MIT, MPL-2.0 or Apache-2.0),
+ * [assetPath] points to the full license text bundled inside the APK's assets, and [sourceUrl]
+ * optionally tells where to obtain the covered source (for licenses such as MPL-2.0 §3.2(a)
+ * without altering the license text itself).
  */
 internal data class LicenseNotice(
     val name: String,
     val license: String,
     val assetPath: String,
+    val sourceUrl: String? = null,
 )
 
 /** Static information shown on the About screen: source repository and bundled licenses. */

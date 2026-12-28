@@ -262,4 +262,31 @@ class AboutScreenTest {
         waitFor(app.getString(R.string.settings_title))
         compose.onNode(hasText(app.getString(R.string.nav_settings)) and isSelectable()).assertIsSelected()
     }
+
+    @Test
+    fun `dado uma licença com endereço de código-fonte no Sobre, então a entrada mostra o endereço`() {
+        val pslSource = "https://publicsuffix.org/list/"
+        val licenses = sampleLicenses + LicenseNotice(
+            name = "Public Suffix List (in OkHttp)",
+            license = "MPL-2.0",
+            assetPath = "licenses/mpl-2.0.txt",
+            sourceUrl = pslSource,
+        )
+        compose.setContent {
+            KamayoqTheme {
+                AboutScreen(
+                    versionName = "0.1.0-r934",
+                    licenses = licenses,
+                    onBack = {},
+                )
+            }
+        }
+
+        val item = hasText("Public Suffix List (in OkHttp)") and
+            hasText("MPL-2.0", substring = true) and
+            hasClickAction()
+        scrollTo(item)
+        compose.onNode(item).assertHeightIsAtLeast(44.dp)
+        compose.onNodeWithText(pslSource, substring = true).assertExists()
+    }
 }
