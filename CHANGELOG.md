@@ -19,4 +19,8 @@ The first release. Requires Android 12 or higher.
 - **English and Brazilian Portuguese.**
 - **Untrusted books stay contained:** a book's scripts do not run, it has no network or file access, and a link to the web opens only after you confirm the real address.
 
+### Known limitations
+
+- **In Scroll, the end of a file is not marked read by scrolling.** A chapter that is a file of its own, and the last chapter of a novel compiled in one EPUB, become read only at the end block, which in Scroll comes through the Next page action of TalkBack, switch access or a keyboard, not by scrolling to the end by hand. Mark them by hand, or read them in Pages. To be fixed in 0.2.
+
 [0.1.0]: https://github.com/nullrender/kamayoq/releases/tag/v0.1.0
