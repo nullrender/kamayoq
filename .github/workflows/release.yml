@@ -19,6 +19,17 @@ jobs:
       contents: write
       actions: read
     steps:
+      # Dry-run rehearsals sign with the release key, so only main is allowed to run them.
+      - name: Verify dry-run runs from main
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          DISPATCH_REF: ${{ github.ref }}
+        run: |
+          if [ "$DISPATCH_REF" != "refs/heads/main" ]; then
+            echo "Dry-run rehearsal must run from refs/heads/main (got: '$DISPATCH_REF'); refusing to sign." >&2
+            exit 1
+          fi
+
       # Actions are pinned to the same release commits as ci.yml.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -73,22 +84,30 @@ jobs:
             exit 1
           fi
 
-      # Fail before building if CHANGELOG.md is missing or has no section for this version.
+      # Fail before building if CHANGELOG.md is missing, lacks this version's section,
+      # or has no valid YYYY-MM-DD release date on a tag push.
       - name: Extract release notes from CHANGELOG.md
-        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
         run: |
           python3 - <<'PY'
+          from datetime import date
           import os
           import re
           import sys
 
           version = os.environ["RELEASE_VERSION"]
+          is_tag = os.environ.get("EVENT_NAME") == "push" and os.environ.get("REF_TYPE") == "tag"
           changelog = "CHANGELOG.md"
           if not os.path.isfile(changelog):
-              sys.exit(f"{changelog} not found; refusing to publish without release notes.")
+              sys.exit(f"{changelog} not found; refusing to continue without release notes.")
 
-          # Keep a Changelog format: "## [0.1.0] - YYYY-MM-DD" (brackets and date optional).
-          header_re = re.compile(rf"^##\s+(?:\[{re.escape(version)}\]|{re.escape(version)})(?:\s|$)")
+          # Keep a Changelog format: "## [0.1.0] - YYYY-MM-DD" (brackets optional).
+          version_pat = rf"(?:\[{re.escape(version)}\]|{re.escape(version)})"
+          header_re = re.compile(rf"^##\s+{version_pat}(?:\s|$)")
+          dated_header_re = re.compile(rf"^##\s+{version_pat}\s+-\s+(\d{{4}}-\d{{2}}-\d{{2}})$")
+          unreleased_header_re = re.compile(rf"^##\s+{version_pat}\s+-\s+Unreleased$", re.IGNORECASE)
           next_section_re = re.compile(r"^##\s+")
           # Stop before Keep a Changelog footer link references (e.g. "[0.1.0]: https://...").
           footer_link_re = re.compile(r"^\[(?:unreleased|\d+\.\d+\.\d+[^\]]*)\]:\s+https?://", re.IGNORECASE)
@@ -97,25 +116,52 @@ jobs:
               lines = fh.readlines()
 
           capturing = False
-          found = False
+          header_line = None
           body = []
           for line in lines:
               if not capturing:
                   if header_re.match(line):
                       capturing = True
-                      found = True
+                      header_line = line.strip()
                   continue
               if next_section_re.match(line) or footer_link_re.match(line):
                   break
               body.append(line)
 
-          notes = "".join(body).strip()
-          if not found:
-              sys.exit(f"No section for {version} in {changelog}; refusing to publish.")
-          if not notes:
-              sys.exit(f"Section for {version} in {changelog} is empty; refusing to publish.")
+          if header_line is None:
+              sys.exit(f"No section for {version} in {changelog}; refusing to continue.")
 
-          notes_path = os.path.join(os.environ["RUNNER_TEMP"], "release-notes.md")
+          dated_match = dated_header_re.match(header_line)
+          has_valid_date = False
+          if dated_match:
+              try:
+                  date.fromisoformat(dated_match.group(1))
+                  has_valid_date = True
+              except ValueError:
+                  has_valid_date = False
+
+          if not has_valid_date:
+              if is_tag:
+                  sys.exit(
+                      f"Section header for {version} in {changelog} must end with a valid "
+                      f"'- YYYY-MM-DD' date (e.g. '## [{version}] - 2026-12-28'); got '{header_line}'."
+                  )
+              if unreleased_header_re.match(header_line):
+                  print(
+                      f"::warning::Section header '{header_line}' in {changelog} is marked Unreleased; "
+                      "a tag push will be refused until it has a '- YYYY-MM-DD' date."
+                  )
+              else:
+                  sys.exit(
+                      f"Section header for {version} in {changelog} must end with a valid "
+                      f"'- YYYY-MM-DD' date (or '- Unreleased' during a dry-run); got '{header_line}'."
+                  )
+
+          notes = "".join(body).strip()
+          if not notes:
+              sys.exit(f"Section for {version} in {changelog} is empty; refusing to continue.")
+
+          notes_path = os.path.join(os.environ["RUNNER_TEMP"], "release-notes-body.md")
           with open(notes_path, "w", encoding="utf-8") as fh:
               fh.write(notes + "\n")
           PY
@@ -221,6 +267,22 @@ jobs:
           path: kamayoq-${{ env.RELEASE_VERSION }}-dependencies.txt
           retention-days: 30
 
+      # Build the exact release notes for both triggers so dry-runs can inspect what would be published.
+      - name: Assemble release notes
+        run: |
+          body="$RUNNER_TEMP/release-notes-body.md"
+          if [ ! -s "$body" ]; then
+            echo "Extracted release notes body at $body is missing or empty." >&2
+            exit 1
+          fi
+          notes="kamayoq-${RELEASE_VERSION}-release-notes.md"
+          # After the changelog's notes: how to install and keep updated, and how to check the APK.
+          {
+            cat "$body"
+            printf '\n> [!TIP]\n> Install `kamayoq-%s.apk`. GitHub does not update apps by itself: to get each new version, add this repository to [Obtainium](https://github.com/ImranR98/Obtainium).\n' "$RELEASE_VERSION"
+            printf '\n> [!NOTE]\n> Package `app.kamayoq.android`, signed by the certificate with SHA-256 `%s`. Check it with `apksigner verify --print-certs`, and the file with `sha256sum -c kamayoq-%s.apk.sha256`.\n' "$RELEASE_CERT_SHA256" "$RELEASE_VERSION"
+          } > "$notes"
+
       # Dry-run rehearsal via workflow_dispatch keeps the verified APK for 3 days without publishing.
       - name: Upload dry-run APK
         if: github.event_name == 'workflow_dispatch'
@@ -228,6 +290,15 @@ jobs:
         with:
           name: kamayoq-${{ env.RELEASE_VERSION }}-dry-run
           path: kamayoq-${{ env.RELEASE_VERSION }}.apk
+          retention-days: 3
+
+      # Keep the assembled dry-run notes for 3 days so the release text can be checked before tagging.
+      - name: Upload dry-run release notes
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kamayoq-${{ env.RELEASE_VERSION }}-dry-run-notes
+          path: kamayoq-${{ env.RELEASE_VERSION }}-release-notes.md
           retention-days: 3
 
       - name: Publish GitHub release
@@ -239,13 +310,7 @@ jobs:
             echo "Release $GITHUB_REF_NAME already exists; refusing to overwrite." >&2
             exit 1
           fi
-          # After the changelog's notes: how to install and keep updated, and how to check the APK.
-          notes="$RUNNER_TEMP/release-notes.md"
-          {
-            printf '\n> [!TIP]\n> Install `kamayoq-%s.apk`. GitHub does not update apps by itself: to get each new version, add this repository to [Obtainium](https://github.com/ImranR98/Obtainium).\n' "$RELEASE_VERSION"
-            printf '\n> [!NOTE]\n> Package `app.kamayoq.android`, signed by the certificate with SHA-256 `%s`. Check it with `apksigner verify --print-certs`, and the file with `sha256sum -c kamayoq-%s.apk.sha256`.\n' "$RELEASE_CERT_SHA256" "$RELEASE_VERSION"
-          } >> "$notes"
           gh release create "$GITHUB_REF_NAME" "kamayoq-${RELEASE_VERSION}.apk" "kamayoq-${RELEASE_VERSION}.apk.sha256" \
             --verify-tag \
             --title "Kamayoq ${RELEASE_VERSION}" \
-            --notes-file "$notes"
+            --notes-file "kamayoq-${RELEASE_VERSION}-release-notes.md"
